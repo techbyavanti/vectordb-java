@@ -1,0 +1,63 @@
+{
+  "title" : "Exact search baseline",
+  "generated" : "2026-12-04T22:26:43.938079Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 10240,
+    "jvm_args" : [ "-Xmx10g" ]
+  },
+  "params" : {
+    "k" : 10,
+    "queries (max)" : 1000,
+    "warmup queries" : 200,
+    "threads" : 1,
+    "row limit" : "all"
+  },
+  "results" : [ {
+    "dataset" : "synthetic-gaussian",
+    "metric" : "cosine",
+    "rows" : 50000,
+    "dim" : 128,
+    "queries" : 1000,
+    "ground truth" : "brute force",
+    "recall@10" : 1.0,
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 1.73925,
+    "p95 ms" : 1.779209,
+    "p99 ms" : 1.803417,
+    "QPS" : 572.6333937250644,
+    "build s" : 0.037786792
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "metric" : "l2",
+    "rows" : 1000000,
+    "dim" : 128,
+    "queries" : 1000,
+    "ground truth" : "file",
+    "recall@10" : 0.9988999999999998,
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 38.139,
+    "p95 ms" : 38.8515,
+    "p99 ms" : 40.097625,
+    "QPS" : 26.15449002725448,
+    "build s" : 0.709747958
+  }, {
+    "dataset" : "glove-100-angular",
+    "metric" : "cosine",
+    "rows" : 1183514,
+    "dim" : 100,
+    "queries" : 1000,
+    "ground truth" : "file",
+    "recall@10" : 1.0,
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 32.113292,
+    "p95 ms" : 34.108083,
+    "p99 ms" : 38.752042,
+    "QPS" : 30.590495204451223,
+    "build s" : 1.360585375
+  } ],
+  "notes" : [ "Latency is single-thread wall time per query, after warm-up, measured with System.nanoTime.", "Ground truth: the dataset's file when all rows are indexed; otherwise an independent double-precision brute force.", "recall@k compares IDs. recall@k (ties) counts a result whose exact distance is at most the true k-th distance plus 1e-3 (ann-benchmarks rule); it is the primary measure, because datasets such as SIFT contain duplicate vectors." ]
+}

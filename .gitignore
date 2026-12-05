@@ -1,0 +1,16 @@
+# Build output
+build/
+target/
+
+# Datasets (downloaded by scripts/datasets/fetch.sh, never committed)
+data/
+
+# Python tooling
+.venv/
+__pycache__/
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

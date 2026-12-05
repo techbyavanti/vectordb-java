@@ -1,0 +1,30 @@
+{
+  "title": "Metrics cross-check: Java EvalCli vs pytrec_eval (scifact)",
+  "generated": "2026-12-04T22:21:45.332895+00:00",
+  "environment": {
+    "python": "3.12.14",
+    "bm25s": "0.2.6",
+    "os": "macOS-26.5.1-arm64-arm-64bit"
+  },
+  "queries": 300,
+  "tolerance": 1e-09,
+  "max_abs_diff": {
+    "ndcg_cut_10": 8.326672684688674e-17,
+    "recip_rank": 0.0,
+    "recall_100": 0.0
+  },
+  "mean_pytrec_eval": {
+    "ndcg_cut_10": 0.6873601208578529,
+    "recip_rank": 0.6539190102920338,
+    "recall_100": 0.9126666666666667
+  },
+  "mean_java": {
+    "ndcg_cut_10": 0.6873601208578529,
+    "recip_rank": 0.6539190102920338,
+    "recall_100": 0.9126666666666667
+  },
+  "java_mrr_10": 0.650339947089947,
+  "published_bm25_ndcg10": 0.665,
+  "mismatches": [],
+  "pass": true
+}

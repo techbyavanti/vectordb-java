@@ -1,48 +1,53 @@
 # vectordb (Java)
 
-A general-purpose vector database in Java. The core has no runtime dependencies.
+A general-purpose vector database in Java 25 (LTS). The core has no runtime dependencies.
 
-Status: Phase 1 in progress. The in-memory exact collection works. Write-ahead log, segments, and
-quantization are not built yet. See `docs/plan.md` once it is updated.
+Status: Phase 0 (foundations). The in-memory exact collection works. The write-ahead log, segments,
+and quantization come in Phase 1. See `docs/plan.md`.
+
+## Modules
+
+| Module | Contents |
+|---|---|
+| `vectordb-core` | The database library |
+| `vectordb-eval` | Dataset loaders (fvecs/ivecs, ann-benchmarks, BEIR) and ranking metrics (recall@k, nDCG@10, MRR, recall@100) |
+| `vectordb-bench` | JMH benchmarks and baseline reports |
 
 ## Requirements
 
-- JDK 27 (target). JDK 21 or later also works for running the checks with `JAVA_RELEASE=21`.
-- Git Bash, WSL, macOS, or Linux for the script. On Windows, use Git Bash or WSL.
+- JDK 25 or later. Maven 3.9 or later.
+- For datasets and metric cross-checks: [uv](https://github.com/astral-sh/uv) (it installs Python 3.12).
 
-## Run the checks
-
-macOS / Linux / Git Bash / WSL:
+## Build and test
 
 ```bash
-./scripts/test.sh
+mvn -B verify          # compile, Error Prone, NullAway, tests, ArchUnit, format check, coverage
+mvn spotless:apply     # format the code (Google Java Style)
+./scripts/test.sh      # JDK-only core checks; ends with passed=35 failed=0
 ```
 
-If your JDK is older than 27:
+## Datasets and benchmarks
 
 ```bash
-JAVA_RELEASE=21 ./scripts/test.sh
+./scripts/setup-python.sh                        # .venv with h5py, pytrec_eval, bm25s
+./scripts/datasets/fetch.sh                      # SIFT-1M, GloVe-100, BEIR SciFact into data/ (about 1 GB)
+
+# Exact-search baseline: recall@10 and latency per dataset -> benchmarks/reports/
+java -Xmx10g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.BaselineReport \
+    --datasets synthetic-gaussian,sift-128-euclidean,glove-100-angular
+
+# JMH latency distribution
+java -jar vectordb-bench/target/benchmarks.jar ExactSearchBench -p dataset=sift-128-euclidean -p limit=100000
+
+# Check the Java metrics against pytrec_eval on BEIR SciFact
+.venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact
 ```
 
-Expected output ends with `passed=35 failed=0`.
+## Documents
 
-## Run the benchmark
-
-```bash
-mkdir -p build/bench
-javac -d build/bench -cp build/classes benchmarks/ExactBench.java
-java -cp build/classes:build/bench dev.vectordb.bench.ExactBench
-```
-
-On Windows, replace `:` in the classpath with `;`.
-
-## Maven (optional)
-
-```bash
-mvn -B package
-```
-
-Maven needs internet access to Maven Central on the first run.
+- `docs/plan.md`: the project plan.
+- `docs/adr/`: architecture decisions.
+- `docs/engineering-standards.md`: code rules and build checks.
 
 ## License
 

@@ -1,0 +1,208 @@
+# vectordb (Java): Project Plan
+
+Last updated: 2026-12-04 (see §10, Change log)
+
+## 1. Goal
+
+A general-purpose, open-source (MIT) vector database written in Java 25 (LTS). It runs as an embedded library and as a Spring Boot service. It is not tied to any one use case.
+
+The project has four phases: foundations (Phase 0), storage, search, and service. Each phase closes known gaps and adds agreed features.
+
+## 2. Current State
+
+Done:
+- Metrics: cosine, dot product, and L2.
+- Flat row-major vector storage with blocked scoring. Scoring does not copy vectors per query.
+- Upsert (all-or-nothing batch), get, delete (tombstones), and exact top-k search with a min-heap.
+- Metadata filters: equality, `in`, numeric comparisons, `and`, and `or`.
+- Maven multi-module build (`vectordb-core`, `vectordb-eval`, `vectordb-bench`) with JUnit 5, Error Prone, NullAway, ArchUnit, Spotless, Enforcer, and JaCoCo. `mvn verify` passes with zero warnings. CI workflow for JDK 25 is written.
+- JDK-only checks: 35 checks pass at `--release 25`.
+- Evaluation library: fvecs/ivecs, ann-benchmarks, and BEIR loaders; recall@k (by ID and tie-aware), nDCG@10, MRR, recall@100. The metrics match `pytrec_eval` on BEIR SciFact (300 queries, max difference 8e-17). Report: `benchmarks/reports/metrics-crosscheck.md`.
+- Exact-search baseline (single thread, k = 10, 1,000 queries after 200 warm-up queries, Apple M5, JDK 26 runtime, bytecode level 25). Report: `benchmarks/reports/exact-baseline.md`.
+
+  | Dataset | Rows | Dim | Metric | recall@10 (ties) | p50 ms | p95 ms | QPS |
+  |---|---|---|---|---|---|---|---|
+  | Gaussian (synthetic) | 50,000 | 128 | cosine | 1.000 | 1.74 | 1.78 | 573 |
+  | SIFT | 1,000,000 | 128 | L2 | 1.000 | 38.1 | 38.9 | 26 |
+  | GloVe | 1,183,514 | 100 | cosine | 1.000 | 32.1 | 34.1 | 31 |
+
+  These numbers are the reference for the Phase 2 target "p50 at least 10 times lower than exact": below 3.8 ms on SIFT-1M on this machine.
+- Git repository initialized and pushed to a private GitHub repository.
+
+Not done (open gaps):
+
+| # | Gap | Closed in |
+|---|---|---|
+| G1 | No approximate index. Search scans every record. | Phase 2 |
+| G2 | Per-query copy of candidate vectors | Closed. The current core scores blocks in place. Keep it closed for mmap segments (Phase 1). |
+| G3 | Deleted rows stay in memory until a rewrite | Phase 1 |
+| G4 | A checkpoint rewrites every live vector | Phase 1 |
+| G5 | All vectors must fit in memory. A Java array holds at most about 2^31 elements. | Phase 1 |
+| G6 | No network API | Phase 3 |
+| G7 | No persistence yet (write-ahead log, segments, manifest) | Phase 1 |
+| G8 | No concurrency model. `VectorCollection` is not thread-safe. | Phase 1 (P5) |
+| G9 | No relevance evaluation data. Benchmarks use random vectors and no judged queries. | Closed in Phase 0: SIFT, GloVe, and BEIR SciFact are loaded and measured. |
+| G10 | `VectorRecord` has no text field, but keyword search needs one. | Phase 1 (P13) |
+
+## 3. Scope
+
+- In scope: int8 quantization with float32 rerank (Phase 1), BM25 hybrid search (Phase 2), Spring Boot API (Phase 3).
+- Backlog: learned embedding models, product quantization, example applications, weighted RRF, HNSW graph merge on compaction, int8 dot products without dequantizing, Vector API (when final).
+- Dependencies: none at run time in the core (JSpecify annotations are compile-time only). Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 1 adds the SQLite JDBC driver (`org.xerial:sqlite-jdbc`). Phase 3 adds Spring Boot.
+
+## 4. Phases
+
+### Phase 0: Foundations (P12)
+
+Status: work items 1 to 8 done. Open: CI run on GitHub (after the first push).
+
+Every acceptance criterion in Phases 1 and 2 is a measurement, so the measuring tools come first.
+
+Work items:
+1. Maven build with JUnit 5. Move `CoreChecks` into JUnit tests. Keep `scripts/test.sh` for offline runs.
+2. GitHub Actions on JDK 25: `mvn -B verify`.
+3. JMH benchmark module. Port `ExactBench` to it.
+4. Dataset loaders: `.fvecs` / `.ivecs` (SIFT), HDF5-exported ann-benchmarks sets, and BEIR (corpus, queries, qrels). A script downloads datasets. They are never committed.
+5. Evaluation library: recall@k against exact ground truth, nDCG@10, MRR@10, recall@100. Reports as JSON and Markdown under `benchmarks/reports/`.
+6. Re-measure the exact baseline on SIFT-1M and GloVe-100 (full datasets).
+7. Code standards and static analysis (ADR-0008, `docs/engineering-standards.md`): Google Java Style through google-java-format (Spotless), Error Prone, NullAway with JSpecify, ArchUnit, Maven Enforcer, JaCoCo.
+8. Tie-aware ANN recall (ann-benchmarks rule). SIFT has duplicate vectors: by ID, exact search scores 0.9989 on SIFT, because 11 of 1,000 queries have exact distance ties at rank 10.
+
+Acceptance:
+- CI is green on JDK 25.
+- The build has zero warnings with all checks in item 7 turned on.
+- The exact baseline is recorded for at least two real datasets.
+- The Java metrics match `pytrec_eval` on every query of one BEIR dataset (tolerance 1e-9), and the BM25 run used for the check is near the published BM25 nDCG@10. Result: pass on SciFact (0.687 against 0.665 published).
+
+### Phase 1: Storage engine and quantization (closes G3, G4, G5, G7, G8, G10)
+
+Work items:
+1. **Write-ahead log (WAL)** (P3). Append-only binary file. Each record: length, CRC32C, payload, and a sequence number. Group commit: one `FileChannel.force` per batch. Durability setting: per request (default) or per interval. On replay, a torn or bad-checksum last record is dropped. A bad record before the last one fails the open.
+2. **Records table** (P4). SQLite, keyed by record ID: metadata, text, sequence number, and location (segment and row; empty while in the memtable). Written at upsert in one transaction per batch, after the WAL append. WAL replay rewrites rows idempotently.
+3. **Memtable.** The in-memory collection becomes the memtable, with float32 vectors. It flushes to a segment at 10,000 records.
+4. **Segments.** Immutable files: vectors (float32, and int8 codes when quantized), row IDs, and sequence numbers.
+5. **Tombstones** (P1). Generation-numbered files per segment (`seg_N.del_G`). A delete or update writes a new generation. The manifest names the live generation. Nothing is modified in place.
+6. **Updates across segments** (P2). The newest sequence number for an ID wins. An upsert or delete of an ID in a flushed segment adds a pending tombstone, committed with the next flush. The memtable shadows segment rows by ID at search time.
+7. **Memory-mapped reads.** `FileChannel.map` for each segment, in chunks of at most 2^30 bytes (ADR-0007).
+8. **Manifest.** SQLite: active segments, tombstone generations, the last flushed sequence number, and the collection generation. The manifest transaction is the only commit point for a flush or a compaction. It also sets record locations.
+9. **Int8 quantization** (ADR-0005, P10). Per-dimension ranges from quantiles (0.1% and 99.9%), with clipping. Search scores int8 codes one block at a time, then reranks the top `k * oversample` candidates with float32. Float32 vectors stay on disk.
+10. **Incremental compaction.** Size-tiered. Rewrites only the selected segments and drops tombstoned rows.
+11. **Recovery.** Read the manifest, delete segment files it does not list, and replay WAL records whose sequence number is above the last flushed one.
+12. **Concurrency** (P5). One writer thread per collection. A search takes a reference-counted snapshot: segment list, tombstone generations, and a frozen memtable view. Flush freezes the memtable and starts a new one. Files are deleted after the last snapshot using them is released.
+13. **Text field** (P13). Optional `text` on `VectorRecord`, stored in the WAL and the records table.
+
+Acceptance:
+- Results match brute force on 100,000 vectors (float32).
+- Int8: the scanned vector data is 4 times smaller than float32. With rerank, recall@10 is within 1 point of float32 exact. Report recall without rerank too, and the oversample factor used. Tested on data whose dimensions have different ranges and on a real dataset.
+- Crash tests cover: a crash during flush, a crash during compaction, a crash after the manifest commit but before WAL truncation, and a crash between the WAL append and the records-table write.
+- A compaction run rewrites only its input segments (a test counts the files written).
+- An upsert of an ID in a flushed segment returns only the new version: before flush, after flush, and after recovery.
+- Searches running during flush and compaction return correct results, and no file is deleted while a snapshot uses it.
+- Write throughput with group commit is reported for batch sizes 1, 100, and 1,000.
+- A benchmark is recorded against the Phase 0 baseline.
+
+### Phase 2: Approximate search and hybrid search (closes G1)
+
+Work items:
+1. **HNSW graph** per segment (ADR-0004). Parameters: `M`, `efConstruction`, `efSearch`. Built at compaction. Segments below the size threshold (default: 20,000 rows) are searched exactly (P8).
+2. **Filtered search** (P7). Three strategies, chosen per segment by filter cardinality: exact search over the filtered rows, in-graph filtering, and post-filtering with oversampling. Thresholds are set by measurement and recorded in ADR-0004.
+3. **BM25 keyword search** (P6). One FTS5 index over all records, including memtable records, keyed by record ID. Score from FTS5 `bm25()`, negated so that higher is better. Deletes remove FTS rows in the same transaction as the records-table change.
+4. **Reciprocal Rank Fusion (RRF)** with k = 60 for hybrid results. Each list contributes its top `candidateK` (default 100).
+5. **Query modes:** `vector`, `keyword`, and `hybrid`.
+6. **Benchmarks** (P9, P11).
+   - ANN: SIFT (128, L2), GloVe-100 (angular), and one 768-d text-embedding set. Recall-vs-QPS curves, build time, and memory.
+   - Hybrid: BEIR SciFact, NFCorpus, and FiQA with one fixed embedding model (precomputed offline). nDCG@10 and recall@100 per mode. Sweep RRF `k` and `candidateK`. The hand-built three-type query set stays as a smoke test.
+
+Acceptance:
+- Recall@10 (tie-aware, ann-benchmarks rule) is at least 0.95 at 1M vectors (SIFT), with p50 at least 10 times lower than exact. Report the result either way. If missed, decide between tuning and an optional native library, and record it in ADR-0004.
+- Filtered-search recall and latency are reported for filters that keep 1%, 10%, 50%, and 90% of records.
+- The BM25 scores match a hand-computed reference on a small corpus.
+- Text and metadata commit together (a crash test covers this).
+- Hybrid results are reported per dataset and mode. The plan does not assume hybrid wins every dataset.
+
+### Phase 3: Service, release, and documentation (closes G6)
+
+Work items:
+1. **Spring Boot application** (`vectordb-server` module) on Java 25 with Spring Web MVC, following the Spring Boot rules in `docs/engineering-standards.md`.
+2. **Endpoints:** health (Spring Boot Actuator, liveness and readiness), collections (create, list, delete), records (upsert, get, delete), search (mode, text, filter), maintenance (flush, compact, rebuild index), and stats.
+3. **Validation** with Bean Validation. Errors use RFC 9457 Problem Details with the extension fields `code` and `errors` (a list of `field` and `message`).
+4. **Authentication.** API key in a request header, read from an environment variable, compared in constant time, enforced by a Spring Security filter.
+5. **Limits:** request body size, batch size, and `k`.
+6. **OpenAPI** documentation (springdoc), served at `/swagger-ui` and `/v3/api-docs`.
+7. **Docker:** multi-stage build, non-root user, health check, and a compose file with a data volume.
+8. **Load test** and report under `benchmarks/reports/`.
+9. **Release** `v0.3.0`.
+
+Acceptance:
+- Spring MockMvc or WebTestClient tests cover every endpoint, every error code, and authentication failure.
+- `docker compose up` starts the service, and the health endpoint returns OK.
+- GitHub Actions builds and tests the project on JDK 25.
+
+## 5. Build and CI
+
+- Build tool: Maven. `maven.compiler.release` = 25.
+- Local checks without Maven: `scripts/test.sh` (defaults to release 25; `JAVA_RELEASE` overrides it).
+- CI: GitHub Actions with `actions/setup-java` on JDK 25. Runs `mvn -B verify`.
+- JUnit 5 and JMH are added in Phase 0.
+
+## 6. Timeline (estimate, part-time)
+
+| Phase | Estimate |
+|---|---|
+| 0. Foundations | 1 to 2 weeks |
+| 1. Storage engine and quantization | 6 to 8 weeks (includes P1 to P5 and the crash tests) |
+| 2. Approximate and hybrid search | 6 to 7 weeks |
+| 3. Service and release | 2 to 3 weeks |
+
+## 7. Decisions
+
+| ID | Decision | Status |
+|---|---|---|
+| ADR-0001 | Persistence: WAL, records table, memtable, segments, tombstone generations, manifest, snapshots | Accepted |
+| ADR-0002 | License: MIT | Accepted |
+| ADR-0003 | Metadata store: SQLite through JDBC, records keyed by ID | Accepted |
+| ADR-0004 | Approximate index: HNSW and filtered search | Proposed. Phase 2 measurements set parameters and thresholds. |
+| ADR-0005 | Quantization: int8 per-dimension scalar with float32 rerank | Accepted |
+| ADR-0006 | Keyword index (one FTS5 index) and hybrid fusion (RRF) | Accepted |
+| ADR-0007 | Java 25 (LTS) stack, modules, no core runtime dependencies, Spring Boot service | Accepted |
+| ADR-0008 | Code standards and static analysis | Accepted |
+
+## 8. Proposals (review of 2026-12-04)
+
+Each proposal keeps its ID after a decision. Accepted proposals are folded into §4 and the ADR named. Rejected proposals stay here with the reason.
+
+| ID | ADR | Proposal | Why | Status |
+|---|---|---|---|---|
+| P1 | 0001 | Generation-numbered tombstone files, named in the manifest. Nothing modified in place. | ADR-0001 said segment files are never modified, but also that a delete changes the bitmap. In-place rewrites are not crash-safe. | Accepted 2026-12-04 (by default, no objection) |
+| P2 | 0001 | WAL sequence numbers. The manifest stores the last flushed one. Replay skips older records. Pending tombstones for updated IDs. The memtable shadows segments by ID. | Updates to flushed IDs were undefined. Old versions could come back. | Accepted 2026-12-04 (by default, no objection) |
+| P3 | 0001 | Binary WAL framing (length, CRC32C, payload) and group commit. | Torn and corrupt records cannot be told apart without a checksum. A `force` per record caps write throughput. | Accepted 2026-12-04 (by default, no objection) |
+| P4 | 0003, 0006 | SQLite records keyed by ID, written at upsert (one transaction per batch, after the WAL append, idempotent on replay). Flush commits locations and the manifest. | Resolves the conflict between ADR-0003 and ADR-0006, and allows one keyword index. | Accepted 2026-12-04 (owner) |
+| P5 | new | One writer per collection, reference-counted reader snapshots, deferred file deletion. | G8. Needed for the service. | Accepted 2026-12-04 (by default, no objection) |
+| P6 | 0006 | One FTS5 index for all records. No separate in-memory BM25 scorer. | Two scorers with different IDF give scores that cannot be merged in keyword mode. | Accepted 2026-12-04 (follows from P4) |
+| P7 | 0004 | Exact search over filtered rows for selective filters. Measure at 1%, 10%, 50%, 90%. | Graph search fails on very selective filters. | Accepted 2026-12-04 (by default, no objection) |
+| P8 | 0004 | Small segments searched exactly. HNSW built at compaction. | A graph per 10,000-record flush costs build time for little gain. | Accepted 2026-12-04 (by default, no objection) |
+| P9 | 0004 | Real ANN datasets, recall-vs-QPS curves, stronger latency target. | Random vectors misstate HNSW behavior. | Accepted 2026-12-04 (by default, no objection) |
+| P10 | 0005 | Quantile ranges with clipping. Keep float32 on disk and rerank int8 candidates. | Outliers waste the 8-bit range. Rerank restores recall. Disk is about 1.25 times float32. | Accepted 2026-12-04 (owner) |
+| P11 | 0006 | BEIR evaluation with judgments. RRF sweeps. | Hybrid claims need judged relevance. | Accepted 2026-12-04 (by default, no objection) |
+| P12 | plan | Phase 0 foundations. | Acceptance criteria are measurements. | Accepted 2026-12-04 (owner) |
+| P13 | 0006 | Optional `text` field on `VectorRecord` in Phase 1. | G10. | Accepted 2026-12-04 (by default, no objection) |
+
+## 9. Open Items
+
+- Copyright holder name in `LICENSE`. The `LICENSE` file is not added yet.
+- Confirm the build on JDK 25 in CI (Phase 0).
+- Choose the 768-d embedding dataset and the embedding model for BEIR (move to Phase 2: needed only for the HNSW and hybrid benchmarks).
+- Phase 0 numbers come from JDK 26 locally. CI gives the JDK 25 result.
+- Default int8 rerank oversample factor (Phase 1, by measurement).
+
+## 10. Change log
+
+How this file is kept current: every decision, change of scope, or new finding updates this plan and the ADR it touches in the same change. Proposals get an ID in §8 and keep it after a decision. ADR status lines change only when a decision is made.
+
+| Date | Change |
+|---|---|
+| 2026-12-04 | Plan imported into the repository. |
+| 2026-12-04 | Staff review: added G8 to G10, Phase 0 (proposed), proposals P1 to P13, the change-log process. G2 marked closed. Git open item closed (repository is on GitHub, private). Baseline caveats noted. |
+| 2026-12-04 | Owner decisions: P4, P10, P12 accepted. Java target changed from 27 to 25 (LTS) in ADR-0007, `pom.xml`, `scripts/test.sh` and `README.md`. Other proposals accepted by default (no objection). All accepted proposals folded into §4. Phase 1 estimate set to 6 to 8 weeks. Int8 acceptance changed to "scanned data 4 times smaller, recall within 1 point with rerank". |
+| 2026-12-04 | ADRs rewritten to show only the current decision. Phase 0 started. |
+| 2026-12-04 | Phase 0: modules, JUnit 5, CI workflow, JMH, dataset loaders, evaluation library, metric cross-check (pass), exact baseline on SIFT-1M and GloVe. Code standards and ADR-0008 added. Tie-aware recall added after finding duplicate-vector ties in SIFT. Phase 2 errors use RFC 9457 Problem Details; health uses Actuator. |
