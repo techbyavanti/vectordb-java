@@ -15,7 +15,7 @@ Done:
 - Flat row-major vector storage with blocked scoring. Scoring does not copy vectors per query.
 - Upsert (all-or-nothing batch), get, delete (tombstones), and exact top-k search with a min-heap.
 - Metadata filters: equality, `in`, numeric comparisons, `and`, and `or`.
-- Maven multi-module build (`vectordb-core`, `vectordb-eval`, `vectordb-bench`) with JUnit 5, Error Prone, NullAway, ArchUnit, Spotless, Enforcer, and JaCoCo. `mvn verify` passes with zero warnings. CI workflow for JDK 25 is written.
+- Maven multi-module build (`vectordb-core`, `vectordb-eval`, `vectordb-bench`) with JUnit 5, Error Prone, NullAway, ArchUnit, Spotless, Enforcer, and JaCoCo. `mvn verify` passes with zero warnings. CI on JDK 25 is green.
 - JDK-only checks: 35 checks pass at `--release 25`.
 - Evaluation library: fvecs/ivecs, ann-benchmarks, and BEIR loaders; recall@k (by ID and tie-aware), nDCG@10, MRR, recall@100. The metrics match `pytrec_eval` on BEIR SciFact (300 queries, max difference 8e-17). Report: `benchmarks/reports/metrics-crosscheck.md`.
 - Exact-search baseline (single thread, k = 10, 1,000 queries after 200 warm-up queries, Apple M5, JDK 26 runtime, bytecode level 25). Report: `benchmarks/reports/exact-baseline.md`.
@@ -54,7 +54,7 @@ Not done (open gaps):
 
 ### Phase 0: Foundations (P12)
 
-Status: work items 1 to 8 done. Open: CI run on GitHub (after the first push).
+Status: done (2026-12-05). All work items and acceptance checks pass, including CI on JDK 25.
 
 Every acceptance criterion in Phases 1 and 2 is a measurement, so the measuring tools come first.
 
@@ -190,9 +190,8 @@ Each proposal keeps its ID after a decision. Accepted proposals are folded into 
 ## 9. Open Items
 
 - Copyright holder name in `LICENSE`. The `LICENSE` file is not added yet.
-- Confirm the build on JDK 25 in CI (Phase 0).
 - Choose the 768-d embedding dataset and the embedding model for BEIR (move to Phase 2: needed only for the HNSW and hybrid benchmarks).
-- Phase 0 numbers come from JDK 26 locally. CI gives the JDK 25 result.
+- Phase 0 latency numbers come from JDK 26 on the development machine. CI on JDK 25 confirms the build and tests, not latency.
 - Default int8 rerank oversample factor (Phase 1, by measurement).
 
 ## 10. Change log
@@ -206,3 +205,5 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-04 | Owner decisions: P4, P10, P12 accepted. Java target changed from 27 to 25 (LTS) in ADR-0007, `pom.xml`, `scripts/test.sh` and `README.md`. Other proposals accepted by default (no objection). All accepted proposals folded into §4. Phase 1 estimate set to 6 to 8 weeks. Int8 acceptance changed to "scanned data 4 times smaller, recall within 1 point with rerank". |
 | 2026-12-04 | ADRs rewritten to show only the current decision. Phase 0 started. |
 | 2026-12-04 | Phase 0: modules, JUnit 5, CI workflow, JMH, dataset loaders, evaluation library, metric cross-check (pass), exact baseline on SIFT-1M and GloVe. Code standards and ADR-0008 added. Tie-aware recall added after finding duplicate-vector ties in SIFT. Phase 2 errors use RFC 9457 Problem Details; health uses Actuator. |
+| 2026-12-05 | Phase 0 done. First CI run on JDK 25 is green (build, static analysis, tests, JDK-only checks). |
+| 2026-12-05 | Added `docs/lessons-learned.md` (Phase 0 lessons L1 to L9). |

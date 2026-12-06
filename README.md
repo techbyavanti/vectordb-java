@@ -48,6 +48,7 @@ java -jar vectordb-bench/target/benchmarks.jar ExactSearchBench -p dataset=sift-
 - `docs/plan.md`: the project plan.
 - `docs/adr/`: architecture decisions.
 - `docs/engineering-standards.md`: code rules and build checks.
+- `docs/lessons-learned.md`: lessons from each phase, with evidence.
 
 ## License
 
