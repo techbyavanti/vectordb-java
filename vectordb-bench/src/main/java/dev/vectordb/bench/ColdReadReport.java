@@ -75,7 +75,11 @@ public final class ColdReadReport {
       for (Storage storage : Storage.values()) {
         Path dir = work.resolve(name + "-" + storage.name().toLowerCase(Locale.ROOT));
         BenchCli.deleteTree(dir);
-        Options o = Options.defaults().withStorage(storage, Options.DEFAULT_OVERSAMPLE);
+        // Exact search: these reports measure scans, not the HNSW index.
+        Options o =
+            Options.defaults()
+                .withStorage(storage, Options.DEFAULT_OVERSAMPLE)
+                .withHnsw(DurableCollection.Hnsw.OFF);
         System.err.println("dataset " + name + ", " + storage + ": writing");
         double buildS = BenchData.writeDurable(d, dir, o);
         Map<String, Object> row = measure(d, truth, dir, o, k);

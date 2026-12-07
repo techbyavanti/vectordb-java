@@ -2,12 +2,13 @@
 
 A general-purpose vector database in Java 25 (LTS). The core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver.
 
-Status: Phase 0 (foundations) is done. Phase 1 (storage) is in progress: `DurableCollection` stores
+Status: Phases 0 (foundations) and 1 (storage) are done: `DurableCollection` stores
 a collection in a directory and recovers after a crash (write-ahead log, SQLite records table and
 manifest, memory-mapped segments, tombstones). Compaction merges small segments and drops deleted
 rows. Searches run during writes, flushes, and compactions. Int8 storage cuts scan data by 4 with float32
-rerank. Durability is per request (default) or per interval (background sync every 200 ms). Next are
-the cold-read test and the Phase 1 benchmark report. See `docs/plan.md`.
+rerank, and is 2.7 times faster when the vectors are read from disk. Durability is per request (default)
+or per interval (background sync every 200 ms). Next is Phase 2 (approximate and hybrid
+search). See `docs/plan.md`.
 
 ## Modules
 
@@ -54,6 +55,14 @@ java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchma
 # Write throughput: batch sizes 1, 100, 1,000; durability per request and per interval
 java -Xmx4g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
     dev.vectordb.bench.WriteThroughputReport --records 20000 --dim 128
+
+# Cold reads (macOS): each query after the segment files are dropped from the page cache
+java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+    dev.vectordb.bench.ColdReadReport --datasets sift-128-euclidean,glove-100-angular
+
+# Phase 1 against the Phase 0 baseline (full datasets; reads exact-baseline.json)
+java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+    dev.vectordb.bench.Phase1Report --datasets sift-128-euclidean,glove-100-angular
 
 # Check the Java metrics against pytrec_eval on BEIR SciFact
 .venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact

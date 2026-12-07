@@ -72,7 +72,11 @@ public final class QuantizationReport {
       for (Storage storage : Storage.values()) {
         Path dir = work.resolve(name + "-" + storage.name().toLowerCase(java.util.Locale.ROOT));
         BenchCli.deleteTree(dir);
-        Options build = Options.defaults().withStorage(storage, Options.DEFAULT_OVERSAMPLE);
+        // Exact search: this report measures scans, not the HNSW index.
+        Options build =
+            Options.defaults()
+                .withStorage(storage, Options.DEFAULT_OVERSAMPLE)
+                .withHnsw(DurableCollection.Hnsw.OFF);
         double buildS = BenchData.writeDurable(d, dir, build);
         int[] factors = storage == Storage.INT8 ? OVERSAMPLE : new int[] {0};
         for (int f : factors) {
@@ -86,7 +90,7 @@ public final class QuantizationReport {
     System.err.println("wrote " + out.resolve("int8-quantization.md"));
   }
 
-  private static Map<String, Object> measure(
+  static Map<String, Object> measure(
       AnnDataset d, int[][] truth, Path dir, Options o, int k, int warmup, double buildS)
       throws IOException {
     FloatMatrix qs = d.queries();

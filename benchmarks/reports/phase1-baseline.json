@@ -1,0 +1,71 @@
+{
+  "title" : "Phase 1: durable exact search against the Phase 0 baseline",
+  "generated" : "2026-12-07T19:17:37.422054Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 10240,
+    "jvm_args" : [ "-Xmx10g", "--enable-native-access=ALL-UNNAMED" ]
+  },
+  "params" : {
+    "k" : 10,
+    "queries (max)" : 1000,
+    "warmup queries" : 200,
+    "threads" : 1,
+    "row limit" : "all",
+    "memtable limit" : 10000,
+    "int8 oversample" : 4
+  },
+  "results" : [ {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "storage" : "FLOAT32",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 68.18375,
+    "p95 ms" : 77.931084,
+    "QPS" : 14.282697303205797,
+    "disk MB" : 545.92604,
+    "write s" : 39.1812735,
+    "Phase 0 p50 ms" : 71.464416,
+    "p50 vs Phase 0" : 0.9540937128766295
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "storage" : "INT8",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 85.991875,
+    "p95 ms" : 93.303042,
+    "QPS" : 11.456880801510195,
+    "disk MB" : 677.935568,
+    "write s" : 47.506606167,
+    "Phase 0 p50 ms" : 71.464416,
+    "p50 vs Phase 0" : 1.2032824140058738
+  }, {
+    "dataset" : "glove-100-angular",
+    "rows" : 1183514,
+    "storage" : "FLOAT32",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 59.547417,
+    "p95 ms" : 68.014333,
+    "QPS" : 16.30215156115663,
+    "disk MB" : 513.775272,
+    "write s" : 39.493273042,
+    "Phase 0 p50 ms" : 63.564125,
+    "p50 vs Phase 0" : 0.9368085692991134
+  }, {
+    "dataset" : "glove-100-angular",
+    "rows" : 1183514,
+    "storage" : "INT8",
+    "recall@10 (ties)" : 0.9999,
+    "p50 ms" : 82.276,
+    "p95 ms" : 99.834167,
+    "QPS" : 11.665388818899975,
+    "disk MB" : 636.872264,
+    "write s" : 57.5176065,
+    "Phase 0 p50 ms" : 63.564125,
+    "p50 vs Phase 0" : 1.294377921508398
+  } ],
+  "notes" : [ "Phase 0 = the in-memory VectorCollection (BaselineReport code), measured in this run just before Phase 1. Phase 1 = DurableCollection: written in batches of 1,000 (flushes and compactions included), reopened, and searched from memory-mapped segments. The page cache is warm.", "p50 vs Phase 0 = Phase 1 p50 / Phase 0 p50 (below 1 is faster). Cold reads: cold-read.md.", "Ground truth: the dataset's file. recall@k (ties) uses the ann-benchmarks rule (1e-3 slack)." ]
+}

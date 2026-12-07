@@ -1,0 +1,68 @@
+{
+  "title" : "Cold-read search: float32 and int8",
+  "generated" : "2026-12-07T18:52:05.979384Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 10240,
+    "jvm_args" : [ "-Xmx10g", "--enable-native-access=ALL-UNNAMED" ]
+  },
+  "params" : {
+    "k" : 10,
+    "queries" : 30,
+    "int8 oversample" : 4,
+    "memtable limit" : 10000
+  },
+  "results" : [ {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "dim" : 128,
+    "storage" : "FLOAT32",
+    "disk MB" : 545.92604,
+    "read MB/query" : 517.9766122666666,
+    "recall@10" : 1.0,
+    "cold p50 ms" : 549.315041,
+    "cold p95 ms" : 754.827667,
+    "warm p50 ms" : 68.594416,
+    "build s" : 43.179888459
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "dim" : 128,
+    "storage" : "INT8",
+    "disk MB" : 677.935568,
+    "read MB/query" : 137.7621333333333,
+    "recall@10" : 1.0,
+    "cold p50 ms" : 195.48925,
+    "cold p95 ms" : 305.49825,
+    "warm p50 ms" : 85.717834,
+    "build s" : 47.311599916
+  }, {
+    "dataset" : "glove-100-angular",
+    "rows" : 1183514,
+    "dim" : 100,
+    "storage" : "FLOAT32",
+    "disk MB" : 513.775272,
+    "read MB/query" : 476.1328704,
+    "recall@10" : 1.0,
+    "cold p50 ms" : 462.615166,
+    "cold p95 ms" : 583.916084,
+    "warm p50 ms" : 61.902625,
+    "build s" : 37.193860792
+  }, {
+    "dataset" : "glove-100-angular",
+    "rows" : 1183514,
+    "dim" : 100,
+    "storage" : "INT8",
+    "disk MB" : 636.872264,
+    "read MB/query" : 123.52657040000001,
+    "recall@10" : 1.0,
+    "cold p50 ms" : 173.145292,
+    "cold p95 ms" : 257.065791,
+    "warm p50 ms" : 81.504375,
+    "build s" : 46.301031208
+  } ],
+  "notes" : [ "Cold: before each query, every segment file is dropped from the page cache with msync(MS_INVALIDATE), and mincore confirms that no page is left. The search then reads from the SSD. No root access is needed.", "read MB/query = segment bytes in the page cache after one cold query (mincore), so the bytes the search read from disk, rounded to pages. Read-ahead counts.", "Warm: the same queries again with the files in the page cache (after a warm-up pass).", "Ground truth: the dataset's file when all rows are indexed; otherwise an independent double-precision brute force." ]
+}

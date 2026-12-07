@@ -20,4 +20,14 @@ class ArchitectureTest {
           .should()
           .onlyDependOnClassesThat()
           .resideInAnyPackage("dev.vectordb..", "java..", "org.jspecify.annotations..");
+
+  /** ADR-0004: the index sees vectors only through scorers, so it does not depend on storage. */
+  @ArchTest
+  static final ArchRule indexDependsOnlyOnJdk =
+      classes()
+          .that()
+          .resideInAPackage("dev.vectordb.index..")
+          .should()
+          .onlyDependOnClassesThat()
+          .resideInAnyPackage("dev.vectordb.index..", "java..", "org.jspecify.annotations..");
 }

@@ -16,10 +16,10 @@ A new phase adds a new section.
 |---|---|
 | Relevance evaluation | Ranking metrics that match `pytrec_eval` on all 300 SciFact queries (L2) |
 | ANN benchmarking | Tie-aware recall after a root-cause analysis of SIFT misses (L3, L4) |
-| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays; an honest int8 latency result with its root cause (L1, L6, L13, L17) |
+| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays; an honest int8 latency result with its root cause; cold reads measured without root through `msync` and `mincore`; a false regression traced to machine load (L1, L6, L13, L17, L20) |
 | Search system design | Storage, index, filter, and hybrid-fusion decisions with costs and alternatives (L8) |
 | Engineering judgment | Research of open-source tools before building, LTS choice, zero-warning build (L7, L9, L10) |
-| Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search; durability modes from Elasticsearch and PostgreSQL, and a macOS power-loss gap found by measuring the sync calls (L11, L12, L14, L15, L16, L18) |
+| Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search; durability modes from Elasticsearch and PostgreSQL, and a macOS power-loss gap found by measuring the sync calls; a review that found a silent-loss path in point-in-time recovery (L11, L12, L14, L15, L16, L18, L19) |
 | Reproducibility | Pinned toolchains, recorded environments, scripted datasets (L5, L6) |
 
 ## Phase 0: Foundations
@@ -174,3 +174,19 @@ A new phase adds a new section.
 - **Action:** I timed each sync alone. A `FileChannel.force` cost 3.8 ms. Switching SQLite to `synchronous=NORMAL` saved only 0.02 ms per write, so the SQLite commit did almost no work. I read the sources: since JDK 9, `force` on macOS uses `F_FULLFSYNC`, which flushes the drive cache (JDK-8080589), but SQLite uses a plain `fsync` unless `PRAGMA fullfsync=ON`. So a manifest commit was not safe from a power loss, while the old WAL files were deleted after it. I set `fullfsync=ON`, kept `synchronous=FULL` only for commit points, and used `NORMAL` for records-table batches, which the WAL replays. A test checks the pragmas after each kind of commit.
 - **Result:** A commit point now costs 4.0 ms (a real flush), a records-table batch 0.13 ms. Per-request throughput did not change (258 records/s at batch size 1), so the fix costs nothing. "Per interval" writes reached about 95,000 records/s.
 - **Reflection:** A sync that is too fast is a warning, not good news. I found the gap only because I broke one number into its parts. Next time I will measure each durability primitive on the target platform at the start, and write down what it really flushes.
+
+### L19. A recovery mode that accepts loss needs a check for what it must not lose
+
+- **Situation:** Point-in-time replay (L18's "per interval" mode) stops at the first bad frame of the newest WAL file and drops the rest. All my tests passed.
+- **Task:** Review all uncommitted changes for correctness before I closed Phase 1.
+- **Action:** A code review of the diff listed 10 issues. The most serious: point-in-time replay accepted *any* bad frame, also a frame that was forced and already written to the records table. Bit rot in such a frame would drop acknowledged writes in silence, leave records-table rows with no vector, and reuse their sequence numbers. I added one check: after replay, the highest sequence number in the records table must not be above the last replayed one, else the open fails. I fixed the other nine (among them an int overflow of `k * oversample`, early flushes in "per interval" mode, a file leak in `close`, and old collections that no longer opened), added a test for each behavior change, and confirmed with mutations that the new tests fail without the fixes.
+- **Result:** 109 core tests pass. A corrupt drained frame now fails the open with a clear message, and a lost unforced frame still recovers to a clean prefix.
+- **Reflection:** When a recovery rule tolerates loss, I must also state what it must never lose, and check that with an invariant that a second source of truth can confirm. My tests proved the tolerant path; they did not try to break it. A review of the whole diff found what tests written next to the code did not.
+
+### L20. Compare benchmarks only within one run
+
+- **Situation:** The Phase 1 report compared durable search with the Phase 0 numbers of 2026-12-04. Durable float32 looked 1.8 times slower on SIFT-1M (68.3 against 38.1 ms).
+- **Task:** Find the cause before I record a regression or start to optimize.
+- **Action:** I ran the scan loops alone with JMH at 1,000,000 rows: a heap array took 63.4 ms and the mapped segment 60.5 ms, so mapping was not the cause. Then I ran the unchanged Phase 0 code again: 71.3 ms, not 38.1. The process list showed a virtual machine at about half a CPU and 11.9 GB of swap in use. An exact scan is limited by memory bandwidth, so other load slows it. I changed the Phase 1 report to measure Phase 0 in the same run, and made the Phase 2 target relative to exact search in the same run.
+- **Result:** In one run, durable float32 is 0.95 times the in-memory p50 on SIFT-1M (68.2 against 71.5 ms) and 0.94 times on GloVe. There was no regression.
+- **Reflection:** A stored baseline is valid only for the machine state it was measured in. I almost optimized code that was not slow. Now each comparison runs both sides in one process, one after the other, and each report records the conditions it ran under.

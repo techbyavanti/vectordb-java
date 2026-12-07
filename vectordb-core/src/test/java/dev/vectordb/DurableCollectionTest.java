@@ -117,7 +117,8 @@ class DurableCollectionTest {
     VectorCollection expected = new VectorCollection(DIM, Metric.L2);
     Options options =
         Options.defaults()
-            .withDurability(DurableCollection.Durability.INTERVAL, Options.DEFAULT_SYNC_INTERVAL);
+            .withDurability(DurableCollection.Durability.INTERVAL, Options.DEFAULT_SYNC_INTERVAL)
+            .withHnsw(DurableCollection.Hnsw.OFF); // exact search: results must equal brute force
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
       for (int start = 0; start < 100_000; start += 1000) {
         List<VectorRecord> recs = new ArrayList<>(1000);
@@ -574,9 +575,9 @@ class DurableCollectionTest {
   }
 
   /**
-   * "Per interval": a write returns before the force. {@code get} and {@code size} drain first;
-   * search sees the write after a drain. A long interval keeps the background thread out of the
-   * first part; a short one shows that it drains with no call.
+   * "Per interval": a write returns before the force. {@code get} sees it at once without a drain,
+   * {@code size} drains first, and search sees the write after a drain. A long interval keeps the
+   * background thread out of the first part; a short one shows that it drains with no call.
    */
   @Test
   void intervalWritesAreReadableAfterADrain() throws Exception {
@@ -586,7 +587,10 @@ class DurableCollectionTest {
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, hourly)) {
       c.upsert(List.of(rec("a", unit(0), 1)));
       assertTrue(c.search(unit(0), 1, null).isEmpty(), "not visible to search before a drain");
-      assertTrue(c.get("a").isPresent(), "get drains first");
+      assertTrue(c.get("a").isPresent(), "get sees an undrained write");
+      assertTrue(c.search(unit(0), 1, null).isEmpty(), "get does not drain");
+      assertEquals(0, c.delete(List.of("never-written")));
+      assertEquals(1, c.size(), "size drains first");
       assertEquals(List.of("a"), ids(c.search(unit(0), 1, null)));
     }
     Options fast =
@@ -652,6 +656,156 @@ class DurableCollectionTest {
     try (DurableCollection c =
         DurableCollection.open(crashed, DIM, Metric.DOT, new Options(1000))) {
       assertEquals(lostFrame + 1, c.size(), "the truncated WAL replays without an error");
+    }
+  }
+
+  /** "Per interval": repeated updates of few IDs drain at the limit, but do not flush. */
+  @Test
+  void intervalUpdatesOfFewIdsDoNotFlush() throws IOException {
+    Options hourly =
+        new Options(100).withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, hourly)) {
+      for (int i = 0; i < 1000; i++) {
+        c.upsert(List.of(rec("id-" + i % 10, unit(i % DIM), 1)));
+      }
+      assertEquals(0, c.manifest().segments().size(), "10 IDs never reach the limit of 100");
+      assertTrue(c.search(unit(0), 1, null).size() == 1, "drained at the limit");
+    }
+  }
+
+  /** "Per interval": get and delete see undrained upserts and deletes. */
+  @Test
+  void intervalGetAndDeleteSeeUndrainedWrites() throws IOException {
+    Options hourly =
+        new Options(1000)
+            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, hourly)) {
+      c.upsert(List.of(rec("a", unit(0), 1)));
+      assertEquals(1, c.delete(List.of("a")), "an undrained upsert is live");
+      assertTrue(c.get("a").isEmpty(), "an undrained delete hides the record");
+      assertEquals(0, c.delete(List.of("a")));
+      assertEquals(0, c.size());
+    }
+  }
+
+  /**
+   * A drained frame was forced, and its batch is in the records table. If such a frame is corrupt,
+   * point-in-time replay must not drop it in silence: the open fails.
+   */
+  @Test
+  void corruptDrainedFrameFailsTheOpen() throws IOException {
+    Options hourly =
+        new Options(1000)
+            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    Path crashed = dir.resolve("crashed");
+    Path live = dir.resolve("live");
+    try (DurableCollection c = DurableCollection.open(live, DIM, Metric.DOT, hourly)) {
+      for (int i = 0; i < 20; i++) {
+        c.upsert(List.of(rec(String.format("id-%02d", i), unit(i % DIM), 1)));
+      }
+      assertEquals(20, c.size()); // drains: every frame is forced and applied
+      Files.createDirectories(crashed);
+      try (Stream<Path> files = Files.list(live)) {
+        for (Path f : files.toList()) {
+          Files.copy(f, crashed.resolve(f.getFileName()));
+        }
+      }
+    }
+    Path wal;
+    try (Stream<Path> files = Files.list(crashed)) {
+      wal = files.filter(f -> f.getFileName().toString().startsWith("wal_")).findFirst().get();
+    }
+    byte[] bytes = Files.readAllBytes(wal);
+    bytes[bytes.length / 2] ^= 0x5A;
+    Files.write(wal, bytes);
+    IOException e =
+        assertThrows(
+            IOException.class, () -> DurableCollection.open(crashed, DIM, Metric.DOT, hourly));
+    assertTrue(String.valueOf(e.getMessage()).contains("forced WAL frames"), e.getMessage());
+  }
+
+  /** k times the oversample factor must not overflow. */
+  @Test
+  void int8SearchWithAVeryLargeK() throws IOException {
+    Options int8 = new Options(10).withStorage(DurableCollection.Storage.INT8, 4);
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, int8)) {
+      for (int i = 0; i < 30; i++) {
+        c.upsert(List.of(rec("id-" + i, unit(i % DIM), 1)));
+      }
+      assertEquals(30, c.search(unit(0), Integer.MAX_VALUE / 2, null).size());
+    }
+  }
+
+  /**
+   * HNSW segments (ADR-0004): compactions build graphs; unfiltered search uses them with high
+   * recall and never returns a deleted or replaced version; filtered search stays exact; a reopen
+   * gives the same results.
+   */
+  @Test
+  void hnswSegmentsKeepRecallAndHideDeletedRows() throws IOException {
+    Options options = new Options(300, 3).withHnsw(DurableCollection.Hnsw.DEFAULT.withMinRows(800));
+    Random rnd = new Random(21);
+    VectorCollection expected = new VectorCollection(DIM, Metric.L2);
+    float[][] queries = new float[30][];
+    for (int i = 0; i < queries.length; i++) {
+      queries[i] = randomVector(rnd);
+    }
+    List<List<String>> before = new ArrayList<>();
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
+      for (int batch = 0; batch < 30; batch++) {
+        List<VectorRecord> recs = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+          int id = rnd.nextInt(5000); // repeats: updates of IDs in graph segments
+          recs.add(rec("id-" + id, randomVector(rnd), id % 3));
+        }
+        expected.upsert(recs);
+        c.upsert(recs);
+        List<String> gone = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+          gone.add("id-" + rnd.nextInt(5000));
+        }
+        assertEquals(expected.delete(gone), c.delete(gone));
+      }
+      int graphs = 0;
+      for (SegmentEntry e : c.manifest().segments()) {
+        try (dev.vectordb.storage.Segment seg =
+            dev.vectordb.storage.Segment.open(
+                dir.resolve(dev.vectordb.storage.Segment.fileName(e.id())), e.id())) {
+          if (seg.graph() != null) {
+            graphs++;
+            assertTrue(e.rows() >= 800, "only large segments get a graph");
+          }
+        }
+      }
+      assertTrue(graphs > 0, "compaction built at least one graph");
+
+      int found = 0;
+      for (float[] q : queries) {
+        List<Hit> want = expected.search(q, 10, null);
+        List<Hit> got = c.search(q, 10, null);
+        before.add(ids(got));
+        assertEquals(10, got.size());
+        for (Hit h : got) {
+          VectorRecord live = expected.get(h.id()).orElseThrow(() -> new AssertionError(h.id()));
+          float d = 0;
+          for (int j = 0; j < DIM; j++) {
+            d += (live.vector()[j] - q[j]) * (live.vector()[j] - q[j]);
+          }
+          assertEquals(-d, h.score(), 1e-3, "score of the live version of " + h.id());
+        }
+        Set<String> truth = Set.copyOf(ids(want));
+        found += (int) got.stream().filter(h -> truth.contains(h.id())).count();
+        java.util.function.Predicate<Map<String, Object>> f =
+            m -> Integer.valueOf(1).equals(m.get("group"));
+        assertEquals(ids(expected.search(q, 10, f)), ids(c.search(q, 10, f)), "filter: exact");
+      }
+      double recall = found / (10.0 * queries.length);
+      assertTrue(recall >= 0.95, "recall@10 = " + recall);
+    }
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
+      for (int i = 0; i < queries.length; i++) {
+        assertEquals(before.get(i), ids(c.search(queries[i], 10, null)), "same after reopen");
+      }
     }
   }
 

@@ -1,5 +1,6 @@
 package dev.vectordb.storage;
 
+import dev.vectordb.index.OnHeapHnswGraph;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -8,6 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
 import java.util.zip.CRC32C;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Writes one immutable segment file ({@link SegmentFormat}). The file is forced before {@link
@@ -60,7 +62,30 @@ public final class SegmentWriter {
       byte[][] metadata,
       boolean int8)
       throws IOException {
+    write(file, segmentId, dim, rows, vectors, ids, seqs, metadata, int8, null);
+  }
+
+  /**
+   * Writes a segment with optional int8 codes and an optional HNSW graph over its rows (ADR-0004).
+   *
+   * @param graph a graph over exactly {@code rows} nodes, or null for none
+   */
+  public static void write(
+      Path file,
+      long segmentId,
+      int dim,
+      int rows,
+      float[] vectors,
+      String[] ids,
+      long[] seqs,
+      byte[][] metadata,
+      boolean int8,
+      @Nullable OnHeapHnswGraph graph)
+      throws IOException {
     Objects.requireNonNull(file, "file");
+    if (graph != null && graph.size() != rows) {
+      throw new IllegalArgumentException("graph has " + graph.size() + " nodes, not " + rows);
+    }
     if (dim < 1 || rows < 0) {
       throw new IllegalArgumentException("dim must be >= 1 and rows >= 0");
     }
@@ -96,6 +121,16 @@ public final class SegmentWriter {
           SegmentFormat.align(quantOffset + 4L * (2L * dim + rows), SegmentFormat.CODES_ALIGN);
       footerOffset = codesOffset + (long) rows * dim;
     }
+    long graphOffset = 0;
+    int[][] levelNodes = new int[0][];
+    if (graph != null && rows > 0) {
+      graphOffset = SegmentFormat.align(footerOffset, 8);
+      levelNodes = new int[graph.topLevel() + 1][];
+      for (int level = 1; level <= graph.topLevel(); level++) {
+        levelNodes[level] = graph.nodesOnLevel(level);
+      }
+      footerOffset = graphOffset + graphBytes(graph, rows, levelNodes);
+    }
     if (idTotal > Integer.MAX_VALUE) {
       throw new IllegalArgumentException("record IDs exceed 2 GiB in one segment");
     }
@@ -118,6 +153,7 @@ public final class SegmentWriter {
       header.putLong(SegmentFormat.H_FOOTER, footerOffset);
       header.putLong(SegmentFormat.H_QUANT, quantOffset);
       header.putLong(SegmentFormat.H_CODES, codesOffset);
+      header.putLong(SegmentFormat.H_GRAPH, graphOffset);
       out.put(header.array());
 
       long n = (long) rows * dim;
@@ -159,6 +195,9 @@ public final class SegmentWriter {
       if (quant != null) {
         writeInt8(out, quant, vectors, rows, dim, quantOffset, codesOffset);
       }
+      if (graphOffset != 0) {
+        writeGraph(out, Objects.requireNonNull(graph), rows, levelNodes, graphOffset);
+      }
       if (out.position() != footerOffset) {
         throw new IllegalStateException("layout error: " + out.position() + " != " + footerOffset);
       }
@@ -186,20 +225,71 @@ public final class SegmentWriter {
     for (int j = 0; j < dim; j++) {
       out.putFloat(quant.step()[j]);
     }
+    // Encode each value one time: the norms come first in the file, but need the codes.
+    byte[] codes = new byte[rows * dim]; // a quarter of the size of the float32 vectors
     for (int r = 0; r < rows; r++) {
       double s = 0;
       for (int j = 0; j < dim; j++) {
         int code = Int8Quantizer.encode(vectors[r * dim + j], quant, j);
+        codes[r * dim + j] = (byte) code;
         double x = Int8Quantizer.decode(code, quant, j);
         s += x * x;
       }
       out.putFloat((float) s); // squared norm of the decoded vector, for L2
     }
     out.padTo(codesOffset);
-    for (int r = 0; r < rows; r++) {
-      for (int j = 0; j < dim; j++) {
-        out.putByte((byte) Int8Quantizer.encode(vectors[r * dim + j], quant, j));
+    for (byte code : codes) {
+      out.putByte(code);
+    }
+  }
+
+  private static long graphBytes(OnHeapHnswGraph g, int rows, int[][] levelNodes) {
+    int m = g.maxConnections();
+    long bytes = SegmentFormat.GRAPH_HEADER_BYTES + 8L * (g.topLevel() + 1);
+    bytes += 4L * (1 + 2 * m) * rows;
+    for (int level = 1; level <= g.topLevel(); level++) {
+      int n = levelNodes[level].length;
+      bytes += 4 + 4L * n + 4L * (1 + m) * n;
+    }
+    return bytes;
+  }
+
+  private static void writeGraph(
+      Out out, OnHeapHnswGraph g, int rows, int[][] levelNodes, long graphOffset)
+      throws IOException {
+    int m = g.maxConnections();
+    out.padTo(graphOffset);
+    out.putInt(m);
+    out.putInt(2 * m);
+    out.putInt(g.topLevel());
+    out.putInt(g.entryNode());
+    long pos = graphOffset + SegmentFormat.GRAPH_HEADER_BYTES + 8L * (g.topLevel() + 1);
+    out.putLong(pos);
+    pos += 4L * (1 + 2 * m) * rows;
+    for (int level = 1; level <= g.topLevel(); level++) {
+      out.putLong(pos);
+      int n = levelNodes[level].length;
+      pos += 4 + 4L * n + 4L * (1 + m) * n;
+    }
+    int[] buf = new int[2 * m];
+    for (int node = 0; node < rows; node++) {
+      writeSlot(out, buf, g.neighbors(0, node, buf), 2 * m);
+    }
+    for (int level = 1; level <= g.topLevel(); level++) {
+      out.putInt(levelNodes[level].length);
+      for (int node : levelNodes[level]) {
+        out.putInt(node);
       }
+      for (int node : levelNodes[level]) {
+        writeSlot(out, buf, g.neighbors(level, node, buf), m);
+      }
+    }
+  }
+
+  private static void writeSlot(Out out, int[] neighbors, int n, int width) throws IOException {
+    out.putInt(n);
+    for (int i = 0; i < width; i++) {
+      out.putInt(i < n ? neighbors[i] : -1);
     }
   }
 

@@ -26,7 +26,7 @@ Done:
   | SIFT | 1,000,000 | 128 | L2 | 1.000 | 38.1 | 38.9 | 26 |
   | GloVe | 1,183,514 | 100 | cosine | 1.000 | 32.1 | 34.1 | 31 |
 
-  These numbers are the reference for the Phase 2 target "p50 at least 10 times lower than exact": below 3.8 ms on SIFT-1M on this machine.
+  These numbers set the Phase 2 target "p50 at least 10 times lower than exact". The exact scan is limited by memory bandwidth, and on 2026-12-07 the same code took 71.5 ms on SIFT-1M under other machine load (lesson L20). So Phase 2 measures exact search in the same run as the index, and compares the two.
 - Git repository initialized and pushed to a private GitHub repository.
 - Phase 1 durable collection (`DurableCollection`):
   - Write-ahead log: framed with header and payload CRC32C, group commit (one `force` per drain), replay that drops only a torn last frame. Durability per request (default) or per interval (background drain every 200 ms, point-in-time replay after a crash). Write throughput: 258 records/s per request with batch size 1 (one 3.8 ms `force` each), 72,394 with batch size 1,000, and about 95,000 per interval. Report: `benchmarks/reports/write-throughput.md`.
@@ -38,7 +38,7 @@ Done:
   - Int8 storage (per-dimension ranges, float32 rerank): recall@10 within 1 point of float32 on SIFT and GloVe, 4 times less scan data, but slower than float32 when the data is in memory. Report: `benchmarks/reports/int8-quantization.md`.
   - JMH: a mapped segment scans at the same speed as a heap array (3.01 vs 3.07 ms, 100,000 x 128). Report: `benchmarks/reports/segment-scan.md`.
   - SQLite commit points use `F_FULLFSYNC` on macOS (`fullfsync=ON`); records-table batches do not sync, because the WAL replays them.
-  - 104 core tests pass, including a check of every truncation point and every changed byte of the log and segment files.
+  - 109 core tests pass, including a check of every truncation point and every changed byte of the log and segment files.
 
 Not done (open gaps):
 
@@ -48,7 +48,7 @@ Not done (open gaps):
 | G2 | Per-query copy of candidate vectors | Closed. The current core scores blocks in place. Keep it closed for mmap segments (Phase 1). |
 | G3 | Deleted rows stay in memory until a rewrite | Closed in Phase 1: deleted-rows files, and compaction drops deleted rows |
 | G4 | A checkpoint rewrites every live vector | Closed in Phase 1: a flush writes only the memtable to a new segment |
-| G5 | All vectors must fit in memory. A Java array holds at most about 2^31 elements. | Phase 1 |
+| G5 | All vectors must fit in memory. A Java array holds at most about 2^31 elements. | Closed in Phase 1: segments are memory-mapped (`MemorySegment`, no 2 GiB limit) and read from disk when not cached; int8 cuts cold-read time by 2.7 to 2.8 times |
 | G6 | No network API | Phase 3 |
 | G7 | No persistence yet (write-ahead log, segments, manifest) | Closed in Phase 1: `DurableCollection` |
 | G8 | No concurrency model. `VectorCollection` is not thread-safe. | Closed in Phase 1: `DurableCollection` is thread-safe; searches run during writes, flushes, and compactions |
@@ -87,7 +87,7 @@ Acceptance:
 
 ### Phase 1: Storage engine and quantization (closes G3, G4, G5, G7, G8, G10)
 
-Status: in progress. Research done (ADR-0001). Done: items 1 (WAL, with both durability modes), 2 (records table), 3 (memtable), 4 (segments), 5 (tombstones), 6 (updates across segments), 7 (memory-mapped reads), 8 (manifest), 10 (compaction), 9 (int8 quantization), 11 (recovery), 12 (concurrency), and 13 (text field). `DurableCollection` joins them. Its results match brute force (three metrics, many flushes and compactions, updates, deletes, reopen). Crash tests pass at six crash points: after the WAL `force`, after the segment write, before and after the flush commit, and after the compaction write and commit. A test shows that a compaction writes only one new file and leaves other segments unchanged. Four reader threads search during 300 writes with many flushes and compactions, and never see a stale version; a pinned snapshot keeps its segment files until it is released. Durability "per interval" is done (research in ADR-0001: Elasticsearch, PostgreSQL, RocksDB), and the write-throughput benchmark reports both modes. Finding from that benchmark: SQLite on macOS did not flush the drive cache at commit (`fullfsync` off), so a manifest commit was not safe from a power loss; fixed at no throughput cost (ADR-0003, lesson L18). Int8 acceptance met on SIFT and GloVe (200,000 rows): recall@10 with rerank 0.9999 and 0.999 against float32 0.9999 and 1.000, scan data 4 times smaller; but latency is 28% to 37% higher than float32 with a warm cache, because the scalar int8 loop is slower (JMH). Next: the cold-read test (where int8 should help), the 100,000-vector brute-force check, and the Phase 1 benchmark report.
+Status: done (2026-12-07). Research done (ADR-0001). Done: items 1 (WAL, with both durability modes), 2 (records table), 3 (memtable), 4 (segments), 5 (tombstones), 6 (updates across segments), 7 (memory-mapped reads), 8 (manifest), 10 (compaction), 9 (int8 quantization), 11 (recovery), 12 (concurrency), and 13 (text field). `DurableCollection` joins them. Its results match brute force (three metrics, many flushes and compactions, updates, deletes, reopen). Crash tests pass at six crash points: after the WAL `force`, after the segment write, before and after the flush commit, and after the compaction write and commit. A test shows that a compaction writes only one new file and leaves other segments unchanged. Four reader threads search during 300 writes with many flushes and compactions, and never see a stale version; a pinned snapshot keeps its segment files until it is released. Durability "per interval" is done (research in ADR-0001: Elasticsearch, PostgreSQL, RocksDB), and the write-throughput benchmark reports both modes. Finding from that benchmark: SQLite on macOS did not flush the drive cache at commit (`fullfsync` off), so a manifest commit was not safe from a power loss; fixed at no throughput cost (ADR-0003, lesson L18). Int8 acceptance met on SIFT and GloVe (200,000 rows): recall@10 with rerank 0.9999 and 0.999 against float32 0.9999 and 1.000, scan data 4 times smaller; but latency is 28% to 37% higher than float32 with a warm cache, because the scalar int8 loop is slower (JMH). Cold reads (full SIFT-1M and GloVe, pages dropped from the page cache before each query): int8 is 2.7 to 2.8 times faster than float32 and reads 3.8 times fewer bytes (`benchmarks/reports/cold-read.md`). Results match brute force on 100,000 vectors with default options and "per interval" durability. Phase 1 report (`benchmarks/reports/phase1-baseline.md`, Phase 0 measured in the same run): durable float32 p50 is 0.95 times the in-memory scan on SIFT-1M (68.2 against 71.5 ms) and 0.94 times on GloVe; int8 is 1.20 and 1.29 times. A review of the Phase 1 diff found 10 issues, all fixed with tests (lesson L19).
 
 Work items:
 1. **Write-ahead log (WAL)** (P3). Append-only binary files, one per memtable. One frame per write batch: a header with its own CRC32C (magic, length, first sequence number), the payload, and a payload CRC32C. Group commit: a drain forces the WAL one time for all batches since the last drain, then applies them to the records table (one transaction) and the memtable. Durability setting: per request (default; each write drains) or per interval (a background drain every `syncInterval`, default 200 ms; reads of the records table, flushes, compactions, and close drain first). On replay, a torn last frame is dropped. Any other bad frame fails the open, except in the newest WAL file after a "per interval" open, which replays to the first bad frame (point-in-time). WAL files are deleted after the flush commit, never truncated.
@@ -105,14 +105,14 @@ Work items:
 13. **Text field** (P13). Optional `text` on `VectorRecord`, stored in the WAL and the records table (not in segments). `get` returns it from the memtable or the records table.
 
 Acceptance:
-- Results match brute force on 100,000 vectors (float32).
+- Results match brute force on 100,000 vectors (float32). Done: `DurableCollectionTest.matchesBruteForceOn100kVectors`.
 - Int8: the scanned vector data is 4 times smaller than float32. With rerank, recall@10 is within 1 point of float32 exact. Report recall without rerank too, and the oversample factor used. Tested on data whose dimensions have different ranges and on a real dataset.
 - Crash tests cover: a crash during flush, a crash during compaction, a crash after the manifest commit but before the old WAL file is deleted, and a crash between the WAL `force` and the records-table write.
 - A compaction run rewrites only its input segments (a test counts the files written).
 - An upsert of an ID in a flushed segment returns only the new version: before flush, after flush, and after recovery.
 - Searches running during flush and compaction return correct results, and no file is deleted while a snapshot uses it.
 - Write throughput with group commit is reported for batch sizes 1, 100, and 1,000. Done: `benchmarks/reports/write-throughput.md` (both durability modes).
-- A benchmark is recorded against the Phase 0 baseline.
+- A benchmark is recorded against the Phase 0 baseline. Done: `benchmarks/reports/phase1-baseline.md`, with Phase 0 measured in the same run, and `benchmarks/reports/cold-read.md`.
 
 ### Phase 2: Approximate search and hybrid search (closes G1)
 
@@ -127,7 +127,7 @@ Work items:
    - Hybrid: BEIR SciFact, NFCorpus, and FiQA with one fixed embedding model (precomputed offline). nDCG@10 and recall@100 per mode. Sweep RRF `k` and `candidateK`. The hand-built three-type query set stays as a smoke test.
 
 Acceptance:
-- Recall@10 (tie-aware, ann-benchmarks rule) is at least 0.95 at 1M vectors (SIFT), with p50 at least 10 times lower than exact. Report the result either way. If missed, decide between tuning and an optional native library, and record it in ADR-0004.
+- Recall@10 (tie-aware, ann-benchmarks rule) is at least 0.95 at 1M vectors (SIFT), with p50 at least 10 times lower than exact search measured in the same run. Report the result either way. If missed, decide between tuning and an optional native library, and record it in ADR-0004.
 - Filtered-search recall and latency are reported for filters that keep 1%, 10%, 50%, and 90% of records.
 - The BM25 scores match a hand-computed reference on a small corpus.
 - Text and metadata commit together (a crash test covers this).
@@ -232,3 +232,5 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-06 | Text field implemented (item 13): optional `text` on `VectorRecord` and in the in-memory collection; it survives flush, reopen, and compaction. G10 closed. |
 | 2026-12-06 | Int8 quantization implemented (item 9). ADR-0005 rewritten with a comparison of Lucene, FAISS, and Qdrant; codes stored in the segment file (not a second file); default oversample 4 from the measurement. Finding: int8 is slower than float32 with a warm cache (compute-bound scalar loop); integer dot products or the Vector API are the next step (backlog). |
 | 2026-12-07 | Durability "per interval" implemented (item 1). ADR-0001 compares Elasticsearch, PostgreSQL, and RocksDB. Writes drain in groups; a background thread drains every 200 ms; the newest WAL file replays point-in-time after a "per interval" open. Write-throughput report added (batch sizes 1, 100, 1,000; both modes). Finding: SQLite commits on macOS did not flush the drive cache; commit points now use `fullfsync=ON` and `synchronous=FULL`, records-table batches `NORMAL` (ADR-0003, lesson L18). |
+| 2026-12-07 | Code review of the Phase 1 diff: 10 issues fixed (among them a silent-loss path in point-in-time replay, now a records-table check; early flushes in "per interval" mode; `k * oversample` overflow; old collections without a storage setting). Lesson L19. |
+| 2026-12-07 | Phase 1 done. 100,000-vector brute-force test; cold-read report (int8 2.7 to 2.8 times faster cold); Phase 1 report against Phase 0 measured in the same run (durable float32 0.94 to 0.95 times the in-memory p50). The Phase 0 numbers of 2026-12-04 were not reproducible under later machine load (71.5 against 38.1 ms on SIFT-1M), so all comparisons now run both sides in one run, and the Phase 2 target is relative (lesson L20). |

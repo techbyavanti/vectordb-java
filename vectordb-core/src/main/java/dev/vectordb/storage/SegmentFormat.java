@@ -19,12 +19,22 @@ import java.nio.ByteOrder;
  * metaBytesOffset   metadata, {@link MetadataCodec} encoding
  * quantOffset       (int8 only) lo float32[dim], step float32[dim], qnorms float32[rows]
  * codesOffset       (int8 only) codes uint8[rows * dim]   (aligned to 64 bytes)
+ * graphOffset       (HNSW only) graph section, see below (8-byte aligned)
  * footerOffset      footer: magic, algorithm (0 = CRC32C), checksum
+ * </pre>
+ *
+ * <p>Graph section (ADR-0004, decision 3), int32 values unless noted:
+ *
+ * <pre>
+ * M, maxConn0 (= 2 * M), topLevel, entryNode
+ * int64[topLevel + 1]           byte offset of each level
+ * level 0:   rows slots of (1 + maxConn0): neighbor count, then neighbors (unused: -1)
+ * level L>0: node count n, nodes int32[n] in ascending order, then n slots of (1 + M)
  * </pre>
  *
  * <p>The int8 section (ADR-0005) holds the per-dimension ranges of {@link Int8Quantizer}, the
  * squared norm of each decoded vector (for L2), and the codes. A segment without codes has 0 in
- * both header fields.
+ * both header fields. A segment without a graph has 0 in {@code H_GRAPH}.
  *
  * <p>The footer checksum covers every byte before the checksum field, as in Lucene's {@code
  * CodecUtil} footer.
@@ -57,7 +67,9 @@ final class SegmentFormat {
   static final int H_FOOTER = 72;
   static final int H_QUANT = 80;
   static final int H_CODES = 88;
-  static final int HEADER_USED = 96;
+  static final int H_GRAPH = 96;
+  static final int HEADER_USED = 104;
+  static final int GRAPH_HEADER_BYTES = 16;
   static final int CODES_ALIGN = 64;
 
   private SegmentFormat() {}

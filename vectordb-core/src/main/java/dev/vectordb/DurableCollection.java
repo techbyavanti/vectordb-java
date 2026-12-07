@@ -1,5 +1,10 @@
 package dev.vectordb;
 
+import dev.vectordb.index.HnswBuilder;
+import dev.vectordb.index.HnswGraph;
+import dev.vectordb.index.HnswSearcher;
+import dev.vectordb.index.NodeScorer;
+import dev.vectordb.index.OnHeapHnswGraph;
 import dev.vectordb.storage.CompactionPolicy;
 import dev.vectordb.storage.DeletedRows;
 import dev.vectordb.storage.FileSync;
@@ -50,10 +55,12 @@ import org.jspecify.annotations.Nullable;
  * WAL (one {@code force} for all batches since the last drain), then writes those batches to the
  * records table in one transaction and to the memtable. With {@link Durability#REQUEST}, each write
  * drains before it returns. With {@link Durability#INTERVAL}, a background thread drains at a fixed
- * interval, and a write returns after the append. A read of the records table, a flush, a
- * compaction, and a close drain first. When the memtable holds {@link Options#memtableLimit} IDs,
- * it flushes to an immutable segment, and the manifest transaction commits the flush. Compaction
- * runs after each flush, when {@link CompactionPolicy} selects segments.
+ * interval, and a write returns after the append. {@link #get} and {@link #delete} look at the
+ * undrained operations first; {@link #size}, a flush, a compaction, and a close drain first. A
+ * write drains when the undrained operations reach the memtable limit. When the memtable holds
+ * {@link Options#memtableLimit} IDs, it flushes to an immutable segment, and the manifest
+ * transaction commits the flush. Compaction runs after each flush, when {@link CompactionPolicy}
+ * selects segments.
  *
  * <p>Updates across segments: the newest sequence number of an ID wins. An upsert or a delete of an
  * ID whose older version is in a segment adds a pending tombstone for that segment row. Search
@@ -98,6 +105,7 @@ public final class DurableCollection implements Closeable {
    *     candidates, which are then reranked with float32. 0 turns rerank off (int8 scores only).
    * @param durability when a write is forced to disk
    * @param syncInterval with {@link Durability#INTERVAL}: the time between two background drains
+   * @param hnsw the approximate index of large segments (ADR-0004)
    */
   public record Options(
       int memtableLimit,
@@ -105,7 +113,8 @@ public final class DurableCollection implements Closeable {
       Storage storage,
       int oversample,
       Durability durability,
-      Duration syncInterval) {
+      Duration syncInterval,
+      Hnsw hnsw) {
     /** Default rerank oversample factor (ADR-0005; set by the Phase 1 measurement). */
     public static final int DEFAULT_OVERSAMPLE = 4;
 
@@ -130,6 +139,7 @@ public final class DurableCollection implements Closeable {
       if (syncInterval.compareTo(MIN_SYNC_INTERVAL) < 0) {
         throw new IllegalArgumentException("syncInterval must be at least 1 ms: " + syncInterval);
       }
+      Objects.requireNonNull(hnsw, "hnsw");
     }
 
     /** Float32, per-request options with the given memtable limit and segments per tier. */
@@ -140,7 +150,8 @@ public final class DurableCollection implements Closeable {
           Storage.FLOAT32,
           DEFAULT_OVERSAMPLE,
           Durability.REQUEST,
-          DEFAULT_SYNC_INTERVAL);
+          DEFAULT_SYNC_INTERVAL,
+          Hnsw.DEFAULT);
     }
 
     /** Float32 options with the given memtable limit and 8 segments per tier. */
@@ -149,8 +160,8 @@ public final class DurableCollection implements Closeable {
     }
 
     /**
-     * The defaults: float32, a memtable of 10,000 IDs, 8 segments per tier (Lucene's default), and
-     * durability per request.
+     * The defaults: float32, a memtable of 10,000 IDs, 8 segments per tier (Lucene's default),
+     * durability per request, and HNSW graphs for segments of 20,000 rows or more.
      */
     public static Options defaults() {
       return new Options(10_000, 8);
@@ -159,13 +170,67 @@ public final class DurableCollection implements Closeable {
     /** These options with another storage and oversample factor. */
     public Options withStorage(Storage newStorage, int newOversample) {
       return new Options(
-          memtableLimit, segmentsPerTier, newStorage, newOversample, durability, syncInterval);
+          memtableLimit,
+          segmentsPerTier,
+          newStorage,
+          newOversample,
+          durability,
+          syncInterval,
+          hnsw);
     }
 
     /** These options with another durability and sync interval. */
     public Options withDurability(Durability newDurability, Duration newSyncInterval) {
       return new Options(
-          memtableLimit, segmentsPerTier, storage, oversample, newDurability, newSyncInterval);
+          memtableLimit,
+          segmentsPerTier,
+          storage,
+          oversample,
+          newDurability,
+          newSyncInterval,
+          hnsw);
+    }
+
+    /** These options with other HNSW settings. */
+    public Options withHnsw(Hnsw newHnsw) {
+      return new Options(
+          memtableLimit, segmentsPerTier, storage, oversample, durability, syncInterval, newHnsw);
+    }
+  }
+
+  /**
+   * HNSW settings (ADR-0004). A segment written with at least {@code minRows} rows gets a graph.
+   * Search uses the graph of a segment with at least {@code minRows} rows when the query has no
+   * filter; so {@link #OFF} also makes search exact on a collection that has graphs.
+   *
+   * @param m maximum neighbors per node on upper levels ({@code 2 * m} on level 0), at least 2
+   * @param efConstruction build beam, at least 1
+   * @param efSearch search beam on level 0, raised to {@code k} when smaller; at least 1
+   * @param minRows smallest segment that gets a graph; {@link Integer#MAX_VALUE} turns graphs off
+   */
+  public record Hnsw(int m, int efConstruction, int efSearch, int minRows) {
+    /** M = 16, efConstruction = 100 (Lucene), efSearch = 100, graphs from 20,000 rows. */
+    public static final Hnsw DEFAULT =
+        new Hnsw(HnswBuilder.DEFAULT_M, HnswBuilder.DEFAULT_EF_CONSTRUCTION, 100, 20_000);
+
+    /** No graphs: every search is exact. */
+    public static final Hnsw OFF = DEFAULT.withMinRows(Integer.MAX_VALUE);
+
+    public Hnsw {
+      if (m < 2 || efConstruction < 1 || efSearch < 1 || minRows < 1) {
+        throw new IllegalArgumentException(
+            "m >= 2, efConstruction >= 1, efSearch >= 1, and minRows >= 1 required");
+      }
+    }
+
+    /** These settings with another search beam. */
+    public Hnsw withEfSearch(int newEfSearch) {
+      return new Hnsw(m, efConstruction, newEfSearch, minRows);
+    }
+
+    /** These settings with another smallest graph segment. */
+    public Hnsw withMinRows(int newMinRows) {
+      return new Hnsw(m, efConstruction, efSearch, newMinRows);
     }
   }
 
@@ -177,7 +242,8 @@ public final class DurableCollection implements Closeable {
      * A write returns after its WAL append. A background thread forces the WAL and applies the
      * waiting writes at each sync interval. A crash or a power loss can lose the writes of the last
      * interval; recovery keeps the writes up to the first lost one, and never a later one. Search
-     * sees a write after the next drain; {@link #get} and {@link #size} drain first.
+     * sees a write after the next drain. {@link #get} sees it at once, without a drain; {@link
+     * #size} drains first.
      */
     INTERVAL
   }
@@ -253,6 +319,10 @@ public final class DurableCollection implements Closeable {
   private final List<WalBatch> undrained = new ArrayList<>();
 
   private int undrainedOps;
+
+  /** The newest undrained operation of each ID, so reads need no drain. */
+  private final Map<String, WalOperation> undrainedById = new HashMap<>();
+
   private @Nullable ScheduledExecutorService syncer;
 
   private volatile boolean closed;
@@ -436,7 +506,8 @@ public final class DurableCollection implements Closeable {
       return;
     }
     String storedMetric = store.setting(METRIC_KEY).orElse("");
-    String storedStorage = store.setting(STORAGE_KEY).orElse("");
+    // Collections created before the storage setting existed are float32.
+    String storedStorage = store.setting(STORAGE_KEY).orElse(Storage.FLOAT32.name());
     if (!storedDim.get().equals(Integer.toString(dim))
         || !storedMetric.equals(metric.name())
         || !storedStorage.equals(storage.name())) {
@@ -504,6 +575,16 @@ public final class DurableCollection implements Closeable {
       } else {
         walFiles.add(file);
       }
+    }
+    long applied = store.maxSequence();
+    if (applied > last) {
+      // A drained batch is forced before its records-table write, so the WAL must hold it.
+      throw new IOException(
+          "the records table holds sequence "
+              + applied
+              + ", but the WAL ends at "
+              + last
+              + ": forced WAL frames are missing or corrupt");
     }
     nextSequence = last + 1;
     publish(withPending(current.segments(), store.staleRows(), true));
@@ -641,7 +722,6 @@ public final class DurableCollection implements Closeable {
     writer.lock();
     try {
       checkUsable();
-      drain(); // isLive reads the records table
       List<WalOperation> ops = new ArrayList<>();
       for (String id : unique) {
         if (isLive(id)) {
@@ -661,7 +741,14 @@ public final class DurableCollection implements Closeable {
     writer.lock();
     try {
       checkUsable();
-      drain();
+      WalOperation pending = undrainedById.get(id);
+      if (pending != null) {
+        return switch (pending) {
+          case WalOperation.Upsert u ->
+              Optional.of(new VectorRecord(id, u.vector().clone(), u.metadata(), u.text()));
+          case WalOperation.Delete d -> Optional.empty();
+        };
+      }
       if (memSequences.containsKey(id)) {
         return memVectors.get(id);
       }
@@ -732,33 +819,28 @@ public final class DurableCollection implements Closeable {
       throws IOException {
     boolean l2 = metric == Metric.L2;
     boolean int8 = options.storage() == Storage.INT8;
-    int poolSize = int8 && options.oversample() > 0 ? k * options.oversample() : k;
+    int poolSize =
+        int8 && options.oversample() > 0
+            ? (int) Math.min(Integer.MAX_VALUE, (long) k * options.oversample())
+            : k;
+    // Candidates with approximate (int8) scores, reranked below.
     PriorityQueue<Candidate> pool =
         new PriorityQueue<>(Comparator.comparingDouble(Candidate::score));
+    // Graph hits, with exact float32 scores.
+    List<Candidate> graphHits = new ArrayList<>();
     float[] block = new float[VectorCollection.BLOCK_ROWS];
     for (SegmentView v : snap.segments()) {
       Segment seg = v.ref.segment;
-      boolean codes = int8 && seg.hasCodes();
-      float[] prepared = codes ? seg.prepareInt8(q) : null;
-      int rows = seg.rows();
-      for (int start = 0; start < rows; start += block.length) {
-        int n = Math.min(block.length, rows - start);
-        if (prepared != null) {
-          seg.scoreRowsInt8(prepared, qq, l2, start, n, block);
-        } else {
-          seg.scoreRows(q, qq, l2, start, n, block);
+      HnswGraph graph = seg.graph();
+      if (graph != null && filter == null && seg.rows() >= options.hnsw().minRows()) {
+        HnswSearcher.Result r =
+            HnswSearcher.search(
+                graph, row -> seg.score(q, qq, l2, row), v::isLive, k, options.hnsw().efSearch());
+        for (int i = 0; i < r.size(); i++) {
+          graphHits.add(new Candidate(r.scores()[i], null, v, r.nodes()[i]));
         }
-        for (int i = 0; i < n; i++) {
-          int row = start + i;
-          float s = block[i];
-          if (!v.isLive(row) || (pool.size() == poolSize && s <= pool.peek().score())) {
-            continue;
-          }
-          if (filter != null && !filter.test(MetadataCodec.decode(seg.metadataBytes(row)))) {
-            continue;
-          }
-          offer(pool, poolSize, new Candidate(s, null, v, row));
-        }
+      } else {
+        scanSegment(v, q, qq, l2, int8, filter, pool, poolSize, block);
       }
     }
 
@@ -766,6 +848,9 @@ public final class DurableCollection implements Closeable {
         new PriorityQueue<>(Comparator.comparingDouble(Candidate::score));
     for (Hit h : memHits) {
       offer(heap, k, new Candidate(h.score(), h, null, 0));
+    }
+    for (Candidate c : graphHits) {
+      offer(heap, k, c);
     }
     boolean rerank = int8 && options.oversample() > 0;
     float[] one = new float[1];
@@ -794,6 +879,42 @@ public final class DurableCollection implements Closeable {
       }
     }
     return hits;
+  }
+
+  /** Exact scan of one segment into {@code pool}: float32 scores, or int8 scores for rerank. */
+  private static void scanSegment(
+      SegmentView v,
+      float[] q,
+      float qq,
+      boolean l2,
+      boolean int8,
+      @Nullable Predicate<Map<String, Object>> filter,
+      PriorityQueue<Candidate> pool,
+      int poolSize,
+      float[] block)
+      throws IOException {
+    Segment seg = v.ref.segment;
+    float[] prepared = int8 && seg.hasCodes() ? seg.prepareInt8(q) : null;
+    int rows = seg.rows();
+    for (int start = 0; start < rows; start += block.length) {
+      int n = Math.min(block.length, rows - start);
+      if (prepared != null) {
+        seg.scoreRowsInt8(prepared, qq, l2, start, n, block);
+      } else {
+        seg.scoreRows(q, qq, l2, start, n, block);
+      }
+      for (int i = 0; i < n; i++) {
+        int row = start + i;
+        float s = block[i];
+        if (!v.isLive(row) || (pool.size() == poolSize && s <= pool.peek().score())) {
+          continue;
+        }
+        if (filter != null && !filter.test(MetadataCodec.decode(seg.metadataBytes(row)))) {
+          continue;
+        }
+        offer(pool, poolSize, new Candidate(s, null, v, row));
+      }
+    }
   }
 
   /**
@@ -837,7 +958,14 @@ public final class DurableCollection implements Closeable {
    */
   @Override
   public void close() throws IOException {
-    stopSyncer();
+    try {
+      stopSyncer();
+    } finally {
+      closeUnderWriterLock();
+    }
+  }
+
+  private void closeUnderWriterLock() throws IOException {
     writer.lock();
     try {
       if (closed) {
@@ -875,11 +1003,14 @@ public final class DurableCollection implements Closeable {
       nextSequence += ops.size();
       undrained.add(batch);
       undrainedOps += ops.size();
-      if (options.durability() == Durability.REQUEST) {
-        drain();
+      for (WalOperation op : ops) {
+        undrainedById.put(op.id(), op);
       }
-      if (memSequences.size() + undrainedOps >= options.memtableLimit()) {
-        flushMemtable(); // drains first; also bounds the undrained batches
+      if (options.durability() == Durability.REQUEST || undrainedOps >= options.memtableLimit()) {
+        drain(); // the limit bounds the memory of undrained batches
+      }
+      if (memSequences.size() >= options.memtableLimit()) {
+        flushMemtable();
       }
     } catch (IOException | RuntimeException e) {
       failure = e;
@@ -901,6 +1032,7 @@ public final class DurableCollection implements Closeable {
       applyDurable(undrained, true);
       undrained.clear();
       undrainedOps = 0;
+      undrainedById.clear();
     } catch (IOException | RuntimeException e) {
       failure = e;
       throw e;
@@ -916,6 +1048,9 @@ public final class DurableCollection implements Closeable {
       }
     } catch (IOException | RuntimeException e) {
       // drain() stored the error in failure; the next call reports it
+    } catch (Error e) {
+      failure = new IOException("background WAL sync failed", e);
+      throw e;
     } finally {
       writer.unlock();
     }
@@ -1001,7 +1136,8 @@ public final class DurableCollection implements Closeable {
           idArray,
           seqArray,
           meta,
-          options.storage() == Storage.INT8);
+          options.storage() == Storage.INT8,
+          buildGraph(vectors, rows));
       added.add(new Manifest.SegmentEntry(segmentId, rows, 0, 0));
       faults.at(CrashPoint.AFTER_SEGMENT_WRITE);
     }
@@ -1064,6 +1200,35 @@ public final class DurableCollection implements Closeable {
     compactWhileDue();
   }
 
+  /**
+   * The HNSW graph of a new segment, or null when it is below {@link Hnsw#minRows}. Scores use the
+   * float32 vectors (already unit length for cosine) with the collection metric.
+   */
+  private @Nullable OnHeapHnswGraph buildGraph(float[] vectors, int rows) {
+    Hnsw h = options.hnsw();
+    if (rows < h.minRows()) {
+      return null;
+    }
+    NodeScorer scorer =
+        metric == Metric.L2
+            ? (a, b) -> {
+              float s = 0f;
+              for (int j = 0, ai = a * dim, bi = b * dim; j < dim; j++) {
+                float d = vectors[ai + j] - vectors[bi + j];
+                s += d * d;
+              }
+              return -s;
+            }
+            : (a, b) -> {
+              float s = 0f;
+              for (int j = 0, ai = a * dim, bi = b * dim; j < dim; j++) {
+                s += vectors[ai + j] * vectors[bi + j];
+              }
+              return s;
+            };
+    return HnswBuilder.build(rows, scorer, h.m(), h.efConstruction(), HnswBuilder.DEFAULT_SEED);
+  }
+
   private int compactWhileDue() throws IOException {
     int runs = 0;
     while (true) {
@@ -1123,7 +1288,8 @@ public final class DurableCollection implements Closeable {
           ids,
           seqs,
           meta,
-          options.storage() == Storage.INT8);
+          options.storage() == Storage.INT8,
+          buildGraph(vectors, rows));
       added.add(new Manifest.SegmentEntry(segmentId, rows, 0, 0));
     }
     faults.at(CrashPoint.AFTER_COMPACTION_WRITE);
@@ -1214,6 +1380,10 @@ public final class DurableCollection implements Closeable {
   }
 
   private boolean isLive(String id) throws IOException {
+    WalOperation pending = undrainedById.get(id);
+    if (pending != null) {
+      return pending instanceof WalOperation.Upsert;
+    }
     if (memSequences.containsKey(id)) {
       return memVectors.get(id).isPresent();
     }

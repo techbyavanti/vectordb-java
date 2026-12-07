@@ -1,5 +1,6 @@
 package dev.vectordb.storage;
 
+import dev.vectordb.index.HnswGraph;
 import java.io.Closeable;
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -10,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.zip.CRC32C;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A read-only, memory-mapped segment file ({@link SegmentFormat}).
@@ -43,6 +45,7 @@ public final class Segment implements Closeable {
   private final long codesOffset;
   private final float[] lo;
   private final float[] step;
+  private @Nullable HnswGraph graph;
 
   private Segment(long id, Arena arena, MemorySegment data) {
     this.id = id;
@@ -84,7 +87,13 @@ public final class Segment implements Closeable {
       }
       MemorySegment data = ch.map(FileChannel.MapMode.READ_ONLY, 0, size, arena);
       check(file, data, expectedId);
-      return new Segment(expectedId, arena, data);
+      Segment s = new Segment(expectedId, arena, data);
+      long graphOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_GRAPH);
+      if (graphOffset != 0) {
+        long footer = data.get(SegmentFormat.LONG, SegmentFormat.H_FOOTER);
+        s.graph = MappedHnswGraph.open(file, data, graphOffset, s.rows, footer);
+      }
+      return s;
     } catch (IOException | RuntimeException e) {
       arena.close();
       throw e;
@@ -161,6 +170,25 @@ public final class Segment implements Closeable {
     long from = data.get(SegmentFormat.LONG, metaIndexOffset + 8L * row);
     long to = data.get(SegmentFormat.LONG, metaIndexOffset + 8L * (row + 1));
     return data.asSlice(metaBytesOffset + from, to - from).toArray(ValueLayout.JAVA_BYTE);
+  }
+
+  /** The HNSW graph over the rows of this segment, or null when it has none (ADR-0004). */
+  public @Nullable HnswGraph graph() {
+    return graph;
+  }
+
+  /** Score of one row, as {@link #scoreRows} computes it. For graph traversal. */
+  public float score(float[] query, float queryNormSq, boolean l2, int row) {
+    long off = SegmentFormat.DATA_ALIGN + 4L * row * dim;
+    float d = 0f;
+    for (int j = 0; j < dim; j++) {
+      d += query[j] * data.get(SegmentFormat.FLOAT, off + 4L * j);
+    }
+    if (!l2) {
+      return d;
+    }
+    float norm = data.get(SegmentFormat.FLOAT, normsOffset + 4L * row);
+    return -(norm - 2f * d + queryNormSq);
   }
 
   /** Copy of the vector of {@code row}. */

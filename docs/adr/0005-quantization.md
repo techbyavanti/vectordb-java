@@ -1,7 +1,7 @@
 # ADR-0005: Vector quantization (int8 per-dimension scalar, float32 rerank)
 
 Status: Accepted
-Date: 2026-12-06
+Date: 2026-12-07
 
 ## Context
 
@@ -47,14 +47,27 @@ Report: `benchmarks/reports/int8-quantization.md` (200,000 rows, 1,000 queries, 
 
 - Scanned vector data is 4 times smaller than float32 (a test checks the code size). Disk use is 1.24 times float32.
 - With rerank, recall@10 is within 1 point of float32 exact.
-- Latency is 28% to 37% higher than float32 when the data is in memory. JMH shows the cause: the int8 scan loop itself is 12% to 27% slower (`benchmarks/reports/segment-scan.md`), because the scan is limited by computation and the loop converts each byte to a float. Int8 reduces memory and disk traffic per query; it helps when the vectors do not fit in memory, which the cold-read test measures.
+- Latency is 28% to 37% higher than float32 when the data is in memory. JMH shows the cause: the int8 scan loop itself is 12% to 27% slower (`benchmarks/reports/segment-scan.md`), because the scan is limited by computation and the loop converts each byte to a float.
+
+Cold reads: `benchmarks/reports/cold-read.md` (full datasets, 30 queries). Before each query, every segment file is dropped from the page cache (`msync(MS_INVALIDATE)` on macOS), and `mincore` confirms that no page is left; the bytes in the cache after the query are the bytes read.
+
+| Dataset | Storage | Read per query | Cold p50 | Cold p95 | Warm p50 |
+|---|---|---|---|---|---|
+| SIFT-1M | float32 | 518 MB | 549 ms | 755 ms | 69 ms |
+| SIFT-1M | int8 | 138 MB | 195 ms | 305 ms | 86 ms |
+| GloVe (1.18M) | float32 | 476 MB | 463 ms | 584 ms | 62 ms |
+| GloVe (1.18M) | int8 | 124 MB | 173 ms | 257 ms | 82 ms |
+
+- With cold reads, int8 is 2.7 to 2.8 times faster than float32 and reads 3.8 times fewer bytes (the codes, plus the float32 pages of the rerank candidates). Recall@10 was 1.000 for both on these 30 queries.
+- So int8 is the choice when the vectors do not fit in the page cache, and float32 when they do. The storage setting stays per collection, with float32 as the default.
 
 ## Consequences
 
 - Rerank reads float32 rows. With memory mapping, these reads are random. The benchmark reports this cost.
+- Int8 helps when the vectors do not fit in memory (2.7 to 2.8 times faster cold), and costs latency when they do.
 - The scan reads one byte per dimension and multiplies in float, which is slower than the float32 loop when the data is in memory. Two loop changes (four sums; a bulk copy per row) were measured and were slower. The next step is integer dot products with a quantized query (Lucene) or the Vector API; both are in the backlog.
 - A change of the storage setting needs a rebuild of the collection.
-- Tests: the scores of the codes equal the scores of the decoded vectors; a changed code byte is detected; recall@10 with rerank is at least 0.99 for all three metrics on data whose dimension ranges differ by a factor of 10,000; and the benchmark measures a real dataset.
+- Tests: the scores of the codes equal the scores of the decoded vectors; a changed code byte is detected; recall@10 with rerank is at least 0.99 for all three metrics on data whose dimension ranges differ by a factor of 10,000; and the benchmarks measure real datasets, warm and cold.
 
 ## Alternatives considered
 

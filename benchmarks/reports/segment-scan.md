@@ -10,10 +10,16 @@ Each operation computes the dot product of one query with all 100,000 rows. Vect
 |---|---|---|---|---|
 | 100,000 | 128 | 3.208 ± 0.129 | 3.087 ± 0.093 | 3.934 ± 0.066 |
 | 100,000 | 768 | 34.013 ± 0.673 | 32.411 ± 0.959 | 36.301 ± 1.050 |
+| 1,000,000 | 128 | 63.419 ± 9.506 | 60.477 ± 6.322 | 78.217 ± 17.675 |
+
+The 1,000,000-row row was measured on 2026-12-07 with `-p rows=1000000 -p dim=128 -wi 2 -i 3 -r 3s`, while
+a virtual machine used about half of one CPU and 11.9 GB of swap was in use. Compare it only with its own
+columns: the scan is limited by memory bandwidth, so other load slows all three.
 
 Results:
 
-- Reading float32 vectors in place from a memory-mapped segment costs the same as reading a heap array.
+- Reading float32 vectors in place from a memory-mapped segment costs the same as reading a heap array. This
+  also holds at 1,000,000 rows (512 MB).
 - The int8 scan reads 4 times fewer bytes, but it is 27% slower at 128 dimensions and 12% slower at
   768 dimensions. The data is in memory, so the scan is limited by computation, not by memory traffic,
   and the int8 loop converts each byte to a float before the multiply.

@@ -282,15 +282,8 @@ public final class RecordStore implements Closeable {
 
   // ----- records ----------------------------------------------------------
 
-  /**
-   * Applies one WAL batch in one transaction. Operation {@code i} has sequence {@code firstSequence
-   * + i}. The batch is all or nothing.
-   *
-   * @throws IllegalArgumentException if a metadata value has an unsupported type (nothing is
-   *     written)
-   */
-  public void apply(long firstSequence, List<? extends WalOperation> operations)
-      throws IOException {
+  /** {@link #apply(List)} for one batch. For tests. */
+  void apply(long firstSequence, List<? extends WalOperation> operations) throws IOException {
     apply(List.of(new WalBatch(firstSequence, List.copyOf(operations))));
   }
 
@@ -354,10 +347,18 @@ public final class RecordStore implements Closeable {
 
   /**
    * Commits a {@link #beginSynced} transaction: it, and every earlier one, survive a power loss.
+   *
+   * @throws SQLException if the commit fails (the caller rolls back)
+   * @throws IOException if the commit succeeded but the sync level could not be set back; it is not
+   *     a {@code SQLException}, so the caller does not roll back or report a failed commit
    */
-  private void commitSynced() throws SQLException {
+  private void commitSynced() throws SQLException, IOException {
     connection.commit();
-    setSynchronous("NORMAL");
+    try {
+      setSynchronous("NORMAL");
+    } catch (SQLException e) {
+      throw new IOException("committed, but the SQLite sync level was not set back to NORMAL", e);
+    }
   }
 
   /** SQLite refuses this pragma inside a transaction, so auto-commit is on while it runs. */
@@ -443,6 +444,11 @@ public final class RecordStore implements Closeable {
   /** Number of live records. */
   public long count() throws IOException {
     return Long.parseLong(queryOne("SELECT count(*) FROM records WHERE deleted = 0"));
+  }
+
+  /** Highest sequence number in the records table, or 0 when it is empty. */
+  public long maxSequence() throws IOException {
+    return Long.parseLong(queryOne("SELECT coalesce(max(seq), 0) FROM records"));
   }
 
   // ----- manifest ---------------------------------------------------------
