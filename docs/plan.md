@@ -1,6 +1,6 @@
 # vectordb (Java): Project Plan
 
-Last updated: 2026-12-04 (see §10, Change log)
+Last updated: 2026-12-06 (see §10, Change log)
 
 ## 1. Goal
 
@@ -15,7 +15,7 @@ Done:
 - Flat row-major vector storage with blocked scoring. Scoring does not copy vectors per query.
 - Upsert (all-or-nothing batch), get, delete (tombstones), and exact top-k search with a min-heap.
 - Metadata filters: equality, `in`, numeric comparisons, `and`, and `or`.
-- Maven multi-module build (`vectordb-core`, `vectordb-eval`, `vectordb-bench`) with JUnit 5, Error Prone, NullAway, ArchUnit, Spotless, Enforcer, and JaCoCo. `mvn verify` passes with zero warnings. CI on JDK 25 is green.
+- Maven multi-module build (`vectordb-core`, `vectordb-eval`, `vectordb-bench`) with JUnit 5, Error Prone, NullAway, ArchUnit, Spotless, Enforcer, and JaCoCo. `mvn verify` passes with zero warnings, and the compiler fails the build on any warning. CI on JDK 25 is green.
 - JDK-only checks: 35 checks pass at `--release 25`.
 - Evaluation library: fvecs/ivecs, ann-benchmarks, and BEIR loaders; recall@k (by ID and tie-aware), nDCG@10, MRR, recall@100. The metrics match `pytrec_eval` on BEIR SciFact (300 queries, max difference 8e-17). Report: `benchmarks/reports/metrics-crosscheck.md`.
 - Exact-search baseline (single thread, k = 10, 1,000 queries after 200 warm-up queries, Apple M5, JDK 26 runtime, bytecode level 25). Report: `benchmarks/reports/exact-baseline.md`.
@@ -28,6 +28,15 @@ Done:
 
   These numbers are the reference for the Phase 2 target "p50 at least 10 times lower than exact": below 3.8 ms on SIFT-1M on this machine.
 - Git repository initialized and pushed to a private GitHub repository.
+- Phase 1 durable collection (`DurableCollection`):
+  - Write-ahead log: framed with header and payload CRC32C, group commit (one `force` per batch), replay that drops only a torn last frame.
+  - `collection.db` (SQLite): settings, records table, and manifest. Idempotent replay by sequence number, binary metadata that keeps Java types. The manifest transaction is the only commit point of a flush.
+  - Memtable of 10,000 IDs (default) that flushes to an immutable segment. Segment files are memory-mapped with `MemorySegment` (no 2 GiB limit), with a CRC32C footer checked at open. Deletes and updates of flushed IDs are tombstones in deleted-rows generations.
+  - Size-tiered compaction (Lucene `TieredMergePolicy` rules) that rewrites only its input segments.
+  - Recovery after a crash, tested at six crash points (flush and compaction) with fault injection.
+  - Thread-safe: searches use reference-counted snapshots and run during writes, flushes, and compactions.
+  - JMH: a mapped segment scans at the same speed as a heap array (3.01 vs 3.07 ms, 100,000 x 128). Report: `benchmarks/reports/segment-scan.md`.
+  - 88 core tests pass, including a check of every truncation point and every changed byte of the log and segment files.
 
 Not done (open gaps):
 
@@ -35,12 +44,12 @@ Not done (open gaps):
 |---|---|---|
 | G1 | No approximate index. Search scans every record. | Phase 2 |
 | G2 | Per-query copy of candidate vectors | Closed. The current core scores blocks in place. Keep it closed for mmap segments (Phase 1). |
-| G3 | Deleted rows stay in memory until a rewrite | Phase 1 |
-| G4 | A checkpoint rewrites every live vector | Phase 1 |
+| G3 | Deleted rows stay in memory until a rewrite | Closed in Phase 1: deleted-rows files, and compaction drops deleted rows |
+| G4 | A checkpoint rewrites every live vector | Closed in Phase 1: a flush writes only the memtable to a new segment |
 | G5 | All vectors must fit in memory. A Java array holds at most about 2^31 elements. | Phase 1 |
 | G6 | No network API | Phase 3 |
-| G7 | No persistence yet (write-ahead log, segments, manifest) | Phase 1 |
-| G8 | No concurrency model. `VectorCollection` is not thread-safe. | Phase 1 (P5) |
+| G7 | No persistence yet (write-ahead log, segments, manifest) | Closed in Phase 1: `DurableCollection` |
+| G8 | No concurrency model. `VectorCollection` is not thread-safe. | Closed in Phase 1: `DurableCollection` is thread-safe; searches run during writes, flushes, and compactions |
 | G9 | No relevance evaluation data. Benchmarks use random vectors and no judged queries. | Closed in Phase 0: SIFT, GloVe, and BEIR SciFact are loaded and measured. |
 | G10 | `VectorRecord` has no text field, but keyword search needs one. | Phase 1 (P13) |
 
@@ -48,7 +57,7 @@ Not done (open gaps):
 
 - In scope: int8 quantization with float32 rerank (Phase 1), BM25 hybrid search (Phase 2), Spring Boot API (Phase 3).
 - Backlog: learned embedding models, product quantization, example applications, weighted RRF, HNSW graph merge on compaction, int8 dot products without dequantizing, Vector API (when final).
-- Dependencies: none at run time in the core (JSpecify annotations are compile-time only). Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 1 adds the SQLite JDBC driver (`org.xerial:sqlite-jdbc`). Phase 3 adds Spring Boot.
+- Dependencies: the core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver (`org.xerial:sqlite-jdbc`, from Phase 1). JSpecify annotations are compile-time only. Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 3 adds Spring Boot.
 
 ## 4. Phases
 
@@ -76,25 +85,27 @@ Acceptance:
 
 ### Phase 1: Storage engine and quantization (closes G3, G4, G5, G7, G8, G10)
 
+Status: in progress. Research done (ADR-0001). Done: items 1 (WAL), 2 (records table), 3 (memtable), 4 (segments), 5 (tombstones), 6 (updates across segments), 7 (memory-mapped reads), 8 (manifest), 10 (compaction), 11 (recovery), and 12 (concurrency). `DurableCollection` joins them. Its results match brute force (three metrics, many flushes and compactions, updates, deletes, reopen). Crash tests pass at six crash points: after the WAL `force`, after the segment write, before and after the flush commit, and after the compaction write and commit. A test shows that a compaction writes only one new file and leaves other segments unchanged. Four reader threads search during 300 writes with many flushes and compactions, and never see a stale version; a pinned snapshot keeps its segment files until it is released. Open in item 1: durability "per interval" (a background `force`), to build with the write-throughput benchmark. Next: item 9 (int8), item 13 (text field), durability "per interval", then the benchmarks.
+
 Work items:
-1. **Write-ahead log (WAL)** (P3). Append-only binary file. Each record: length, CRC32C, payload, and a sequence number. Group commit: one `FileChannel.force` per batch. Durability setting: per request (default) or per interval. On replay, a torn or bad-checksum last record is dropped. A bad record before the last one fails the open.
-2. **Records table** (P4). SQLite, keyed by record ID: metadata, text, sequence number, and location (segment and row; empty while in the memtable). Written at upsert in one transaction per batch, after the WAL append. WAL replay rewrites rows idempotently.
-3. **Memtable.** The in-memory collection becomes the memtable, with float32 vectors. It flushes to a segment at 10,000 records.
-4. **Segments.** Immutable files: vectors (float32, and int8 codes when quantized), row IDs, and sequence numbers.
+1. **Write-ahead log (WAL)** (P3). Append-only binary files, one per memtable. One frame per write batch: a header with its own CRC32C (magic, length, first sequence number), the payload, and a payload CRC32C. Group commit: one `FileChannel.force` per batch. Durability setting: per request (default) or per interval. On replay, a torn last frame is dropped. Any other bad frame fails the open. WAL files are deleted after the flush commit, never truncated.
+2. **Records table** (P4). SQLite, keyed by record ID: newest version (metadata in binary with exact types, text, sequence number, or a delete mark) and the location of the newest flushed version (segment, row, sequence number). Written in one transaction per batch, only after the WAL `force` of that batch, so the table is never ahead of the WAL. WAL replay rewrites rows idempotently. Rows with an older flushed version are the pending tombstones, so recovery rebuilds them with one query.
+3. **Memtable.** The in-memory collection becomes the memtable, with float32 vectors. At 10,000 records it is frozen, a new memtable and WAL file start, and the frozen memtable flushes to a segment.
+4. **Segments.** One immutable file per segment: float32 vectors aligned at 4096 bytes, norms, sequence numbers, record IDs, and metadata (int8 codes in a second file when quantized). Header and CRC32C footer, as in Lucene.
 5. **Tombstones** (P1). Generation-numbered files per segment (`seg_N.del_G`). A delete or update writes a new generation. The manifest names the live generation. Nothing is modified in place.
 6. **Updates across segments** (P2). The newest sequence number for an ID wins. An upsert or delete of an ID in a flushed segment adds a pending tombstone, committed with the next flush. The memtable shadows segment rows by ID at search time.
-7. **Memory-mapped reads.** `FileChannel.map` for each segment, in chunks of at most 2^30 bytes (ADR-0007).
-8. **Manifest.** SQLite: active segments, tombstone generations, the last flushed sequence number, and the collection generation. The manifest transaction is the only commit point for a flush or a compaction. It also sets record locations.
+7. **Memory-mapped reads.** `FileChannel.map` into a `MemorySegment` for each segment, with no 2 GiB limit (ADR-0007). Scan cost equals a heap array (JMH).
+8. **Manifest.** SQLite (`journal_mode=WAL`, `synchronous=FULL`): active segments, tombstone generations, the last flushed sequence number, and the collection generation. New files and the directory are forced before the manifest transaction. The manifest transaction is the only commit point for a flush or a compaction. It also sets record locations.
 9. **Int8 quantization** (ADR-0005, P10). Per-dimension ranges from quantiles (0.1% and 99.9%), with clipping. Search scores int8 codes one block at a time, then reranks the top `k * oversample` candidates with float32. Float32 vectors stay on disk.
-10. **Incremental compaction.** Size-tiered. Rewrites only the selected segments and drops tombstoned rows.
-11. **Recovery.** Read the manifest, delete segment files it does not list, and replay WAL records whose sequence number is above the last flushed one.
-12. **Concurrency** (P5). One writer thread per collection. A search takes a reference-counted snapshot: segment list, tombstone generations, and a frozen memtable view. Flush freezes the memtable and starts a new one. Files are deleted after the last snapshot using them is released.
+10. **Incremental compaction.** Size-tiered, after Lucene `TieredMergePolicy`: tiers by live rows with the memtable limit as floor, 8 segments of one tier per merge, and a segment with more than 20% deleted rows rewritten alone. Rewrites only the selected segments and drops tombstoned rows. Runs after each flush and on request.
+11. **Recovery.** Read the manifest, delete segment files it does not list, delete fully flushed WAL files, and replay the other WAL files.
+12. **Concurrency** (P5). One writer at a time per collection (a writer lock). A search takes a short read lock to score the memtable and acquire an immutable snapshot (segment list, deleted rows, pending tombstones), then scores the segments without a lock. Flush freezes the memtable and starts a new one. A removed segment is unmapped and deleted after the last snapshot using it is released.
 13. **Text field** (P13). Optional `text` on `VectorRecord`, stored in the WAL and the records table.
 
 Acceptance:
 - Results match brute force on 100,000 vectors (float32).
 - Int8: the scanned vector data is 4 times smaller than float32. With rerank, recall@10 is within 1 point of float32 exact. Report recall without rerank too, and the oversample factor used. Tested on data whose dimensions have different ranges and on a real dataset.
-- Crash tests cover: a crash during flush, a crash during compaction, a crash after the manifest commit but before WAL truncation, and a crash between the WAL append and the records-table write.
+- Crash tests cover: a crash during flush, a crash during compaction, a crash after the manifest commit but before the old WAL file is deleted, and a crash between the WAL `force` and the records-table write.
 - A compaction run rewrites only its input segments (a test counts the files written).
 - An upsert of an ID in a flushed segment returns only the new version: before flush, after flush, and after recovery.
 - Searches running during flush and compaction return correct results, and no file is deleted while a snapshot uses it.
@@ -164,7 +175,7 @@ Acceptance:
 | ADR-0004 | Approximate index: HNSW and filtered search | Proposed. Phase 2 measurements set parameters and thresholds. |
 | ADR-0005 | Quantization: int8 per-dimension scalar with float32 rerank | Accepted |
 | ADR-0006 | Keyword index (one FTS5 index) and hybrid fusion (RRF) | Accepted |
-| ADR-0007 | Java 25 (LTS) stack, modules, no core runtime dependencies, Spring Boot service | Accepted |
+| ADR-0007 | Java 25 (LTS) stack, modules, JDK-only core code with one driver dependency, Spring Boot service | Accepted |
 | ADR-0008 | Code standards and static analysis | Accepted |
 
 ## 8. Proposals (review of 2026-12-04)
@@ -207,3 +218,12 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-04 | Phase 0: modules, JUnit 5, CI workflow, JMH, dataset loaders, evaluation library, metric cross-check (pass), exact baseline on SIFT-1M and GloVe. Code standards and ADR-0008 added. Tie-aware recall added after finding duplicate-vector ties in SIFT. Phase 2 errors use RFC 9457 Problem Details; health uses Actuator. |
 | 2026-12-05 | Phase 0 done. First CI run on JDK 25 is green (build, static analysis, tests, JDK-only checks). |
 | 2026-12-05 | Added `docs/lessons-learned.md` (Phase 0 lessons L1 to L9). |
+| 2026-12-05 | Phase 1 started. ADR-0001 compares LevelDB, RocksDB, and Lucene. Changes from that research: WAL frame header has its own CRC; one WAL file per memtable, deleted after flush (no truncation); file headers and CRC footers; directory sync before the manifest commit; SQLite `synchronous=FULL`; Lucene-style tiered compaction thresholds. |
+| 2026-12-05 | WAL implemented (item 1). Frame header has an operation count (24 bytes). Found one Error Prone warning in Phase 0 code that `mvn -q` had hidden; fixed it, and the compiler now fails the build on any warning. |
+| 2026-12-06 | Records table implemented (item 2). ADR-0003 compares Chroma's SQLite schema. Decisions: binary metadata (JSON loses Integer/Long types), write the records table only after the WAL `force`, schema migrations by `user_version`, native-access flag for the driver. `sqlite-jdbc` 3.54.1.0 has FTS5 and JSON. |
+| 2026-12-06 | `docs/lessons-learned.md` uses the STARR format (Situation, Task, Action, Result, Reflection). |
+| 2026-12-06 | Segment file, deleted-rows files, and mapped reads implemented (items 4, 5, 7). Segments map into `MemorySegment` (no 2 GiB chunks), store metadata for in-place filters, and align vectors at 4096 bytes (Lucene). JMH: mapped scan equals heap scan (3.01 vs 3.07 ms, 100k x 128). |
+| 2026-12-06 | README, §2 Current State, ADR-0007 title, and engineering standard 8 now state the Phase 1 status and the one core runtime dependency (SQLite driver). |
+| 2026-12-06 | Manifest, memtable, updates across segments, and recovery implemented (items 3, 6, 8, 11) in `DurableCollection`. Records table changed: it keeps the location of the newest flushed version and a mark for deleted IDs until their tombstone commits, so recovery rebuilds pending tombstones (ADR-0001, ADR-0003, lesson L14). Crash tests with fault injection at four points. G4 and G7 closed. |
+| 2026-12-06 | Compaction implemented (item 10): `CompactionPolicy` with Lucene's tier rules, copy of rows with pending tombstones, two compaction crash points. A test counts the files a compaction writes. G3 closed. |
+| 2026-12-06 | Concurrency implemented (item 12): writer lock, immutable snapshots published with the memtable under one read-write lock, reference-counted segments. "One writer thread" became "one writer at a time" (a lock); a thread is needed only for durability "per interval", which is still open. G8 closed. |

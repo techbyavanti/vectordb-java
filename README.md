@@ -1,9 +1,11 @@
 # vectordb (Java)
 
-A general-purpose vector database in Java 25 (LTS). The core has no runtime dependencies.
+A general-purpose vector database in Java 25 (LTS). The core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver.
 
-Status: Phase 0 (foundations). The in-memory exact collection works. The write-ahead log, segments,
-and quantization come in Phase 1. See `docs/plan.md`.
+Status: Phase 0 (foundations) is done. Phase 1 (storage) is in progress: `DurableCollection` stores
+a collection in a directory and recovers after a crash (write-ahead log, SQLite records table and
+manifest, memory-mapped segments, tombstones). Compaction merges small segments and drops deleted
+rows. Searches run during writes, flushes, and compactions. Next is int8 quantization. See `docs/plan.md`.
 
 ## Modules
 
@@ -16,6 +18,7 @@ and quantization come in Phase 1. See `docs/plan.md`.
 ## Requirements
 
 - JDK 25 or later. Maven 3.9 or later.
+- Tests run with `--enable-native-access=ALL-UNNAMED` (set in the Maven build) because the SQLite driver loads a native library.
 - For datasets and metric cross-checks: [uv](https://github.com/astral-sh/uv) (it installs Python 3.12).
 
 ## Build and test
@@ -38,6 +41,9 @@ java -Xmx10g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.Baselin
 
 # JMH latency distribution
 java -jar vectordb-bench/target/benchmarks.jar ExactSearchBench -p dataset=sift-128-euclidean -p limit=100000
+
+# JMH: scan of a memory-mapped segment compared with a heap array
+java -jar vectordb-bench/target/benchmarks.jar SegmentScanBench
 
 # Check the Java metrics against pytrec_eval on BEIR SciFact
 .venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact

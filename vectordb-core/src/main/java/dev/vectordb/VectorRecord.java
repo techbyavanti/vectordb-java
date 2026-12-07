@@ -10,6 +10,7 @@ import java.util.Map;
  * <p>The vector array is not copied here. The collection copies it on write, so callers can reuse
  * their arrays after the call returns.
  */
+@SuppressWarnings("ArrayRecordComponent") // Vectors are large; see the class comment.
 public record VectorRecord(String id, float[] vector, Map<String, Object> metadata) {
 
   public VectorRecord {

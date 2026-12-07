@@ -1,16 +1,25 @@
 # Lessons Learned
 
-This file records what the project taught, with the evidence for each lesson. Each lesson has four parts: the situation, the action, the result, and the skill it shows. A new phase adds a new section.
+This file records what the project taught, with the evidence for each lesson. Each lesson uses the STARR format:
+
+- **Situation:** the context and the problem.
+- **Task:** what had to be achieved, and the constraint.
+- **Action:** what I did, and why.
+- **Result:** the measured outcome.
+- **Reflection:** the skill it shows, and what I would do again or differently.
+
+A new phase adds a new section.
 
 ## Skills summary
 
 | Skill area | Evidence in this project |
 |---|---|
 | Relevance evaluation | Ranking metrics that match `pytrec_eval` on all 300 SciFact queries (L2) |
-| ANN benchmarking | Tie-aware recall after a root-cause analysis of SIFT misses (L3) |
-| Performance engineering | Exact-search baselines that set the ANN target (L1, L6) |
+| ANN benchmarking | Tie-aware recall after a root-cause analysis of SIFT misses (L3, L4) |
+| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays (L1, L6, L13) |
 | Search system design | Storage, index, filter, and hybrid-fusion decisions with costs and alternatives (L8) |
-| Engineering judgment | Research of open-source tools before building, LTS choice, zero-warning build (L7, L9) |
+| Engineering judgment | Research of open-source tools before building, LTS choice, zero-warning build (L7, L9, L10) |
+| Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search (L11, L12, L14, L15, L16) |
 | Reproducibility | Pinned toolchains, recorded environments, scripted datasets (L5, L6) |
 
 ## Phase 0: Foundations
@@ -18,55 +27,63 @@ This file records what the project taught, with the evidence for each lesson. Ea
 ### L1. Measure the baseline before you build the index
 
 - **Situation:** The plan targets an approximate (HNSW) index. Without an exact baseline, "fast" and "accurate" have no reference.
+- **Task:** Set a numeric latency and recall target for Phase 2, and an oracle to measure recall against.
 - **Action:** Before any ANN code, I measured exact search on synthetic Gaussian data, SIFT-1M, and GloVe-1.2M. One thread, k = 10, 200 warm-up queries, 1,000 measured queries, with p50, p95, p99, and QPS.
 - **Result:** SIFT-1M exact p50 is 38.1 ms. The Phase 2 target is now a number: recall@10 of at least 0.95 at p50 below 3.8 ms (10 times faster). The exact results are also the recall oracle for every later index.
-- **Skill shown:** A target that you cannot measure is not a target. Every optimization starts with a baseline and an oracle.
+- **Reflection:** A target that you cannot measure is not a target. Every optimization starts with a baseline and an oracle. I would do this first again on any search project.
 
 ### L2. Verify the metric code before you trust a metric
 
 - **Situation:** A relevance number is only as correct as the code that computes it. Small rule differences change nDCG and MRR: tie order, rank cut-offs, gain functions, and which queries go into the mean.
+- **Task:** Prove that the Java metrics give the same values as the standard tool, before any ranking result depends on them.
 - **Action:** I implemented nDCG@10, reciprocal rank, MRR@10, and recall@100 with `trec_eval` rules: ties sorted by score descending, then document ID descending; linear gain; `log2(rank + 1)` discount; mean over queries that are in both the run and the qrels. Then I compared every per-query value with `pytrec_eval` on a BM25 run over BEIR SciFact.
-- **Result:** All 300 queries match. The largest difference is 8.33e-17 (floating-point rounding). The BM25 nDCG@10 of 0.687 is near the published 0.665, so the run is also sane. I kept two checks separate: the metric match is the pass/fail test, and the published number is only a sanity check, because the tokenizers differ.
-- **Skill shown:** Know the evaluation tool's exact rules, test against the reference implementation, and do not mix "the metric is correct" with "the ranker is good".
+- **Result:** All 300 queries match. The largest difference is 8.33e-17 (floating-point rounding). The BM25 nDCG@10 of 0.687 is near the published 0.665, so the run is also sane.
+- **Reflection:** Know the evaluation tool's exact rules and test against the reference implementation. I kept two checks separate: the metric match is the pass/fail test, and the published number is only a sanity check, because the tokenizers differ. Do not mix "the metric is correct" with "the ranker is good".
 
 ### L3. Investigate a surprising result. Do not explain it away
 
 - **Situation:** Exact search must give recall 1.0 against its own ground truth. On SIFT-1M it gave 0.9989.
-- **Action:** My first hypothesis was float32 precision loss in the L2 distance. I tested it and did not accept it without evidence. I examined all 11 misses one by one.
+- **Task:** Find whether the search, the ground truth, or the metric was wrong.
+- **Action:** My first hypothesis was float32 precision loss in the L2 distance. I did not accept it without evidence, and examined all 11 misses one by one.
 - **Result:** The hypothesis was wrong. Every miss was an exact tie at rank 10 (distance difference 0.0), because SIFT contains duplicate vectors. The search was correct; ID-only recall penalized a valid tie order. I added tie-aware recall with the ann-benchmarks rule (a result counts when its distance is at most the true k-th distance plus 1e-3). Recall is now 1.0 on all three datasets, and ADR-0004 uses tie-aware recall for the Phase 2 target.
-- **Skill shown:** Root-cause analysis with data. A metric defect can hide as an engine defect, and the reverse. Use the community's standard definition so the numbers compare with published benchmarks.
+- **Reflection:** Root-cause analysis with data, not with the first plausible story. A metric defect can hide as an engine defect, and the reverse. Use the community's standard definition so the numbers compare with published benchmarks.
 
 ### L4. Ground truth is valid only for the data it was computed on
 
 - **Situation:** For fast local runs, the benchmark loads only part of a large base set. The published ground-truth file refers to the full base set.
+- **Task:** Prevent any run from reporting recall against neighbors that are not in the index.
 - **Action:** The dataset loader sets the ground truth to "absent" when the base set is truncated. The benchmark then computes its own exact ground truth in double precision. NullAway forces every caller to handle the absent case.
-- **Result:** A truncated run cannot report recall against neighbors that are not in the index.
-- **Skill shown:** Evaluation data has preconditions. Encode them in types so that a wrong comparison cannot compile.
+- **Result:** A truncated run cannot use the wrong ground truth. The compiler rejects code that ignores the absent case.
+- **Reflection:** Evaluation data has preconditions. Encode them in types so that a wrong comparison cannot compile, instead of relying on a comment or on memory.
 
 ### L5. Make the toolchain reproducible
 
 - **Situation:** The Python evaluation tools (`h5py`, `pytrec_eval`) failed to build on the system Python 3.14.
+- **Task:** Give every engineer and machine the same working evaluation tools with one command.
 - **Action:** A `uv` virtual environment pins Python 3.12 and the package versions. Scripts download and convert the datasets (`scripts/datasets/fetch.sh`).
 - **Result:** One command sets up the tools, and the same versions run on every machine.
-- **Skill shown:** Pin the evaluation environment. A relevance number that another engineer cannot reproduce has little value.
+- **Reflection:** Pin the evaluation environment. A relevance number that another engineer cannot reproduce has little value.
 
 ### L6. Record the environment with every number
 
 - **Situation:** The development machine runs JDK 26, and the project targets JDK 25. Latency depends on JDK, CPU, and memory.
+- **Task:** Make every benchmark number traceable to the conditions that produced it.
 - **Action:** Each report stores the JDK, OS, CPU, and settings next to the results. CI on JDK 25 confirms the build and the tests, and the plan states that CI does not confirm latency.
 - **Result:** Every number in `benchmarks/reports/` tells how it was produced.
-- **Skill shown:** Honest benchmark reporting: state the conditions and the limits of each claim.
+- **Reflection:** Honest benchmark reporting states the conditions and the limits of each claim.
 
 ### L7. Research before you build
 
 - **Situation:** The project needed code standards and static analysis that many engineers trust.
+- **Task:** Choose tools from evidence of wide use, not from personal preference or small "best practices" lists.
 - **Action:** I compared formatters, static analyzers, null-safety tools, and architecture-test tools by adoption and fit. Repositories named "best practices" were small and personal, so I did not use them as sources.
-- **Result:** Google Java Style (google-java-format), Error Prone, NullAway with JSpecify, ArchUnit, Maven Enforcer, and JaCoCo. The build has zero warnings, and an ArchUnit test keeps the core free of runtime dependencies. ADR-0008 records the comparison.
-- **Skill shown:** Choose tools from evidence and record why. The same rule applies to search features: study Lucene, hnswlib, FAISS, and RocksDB before writing an index or a storage engine.
+- **Result:** Google Java Style (google-java-format), Error Prone, NullAway with JSpecify, ArchUnit, Maven Enforcer, and JaCoCo. An ArchUnit test keeps the core code free of non-JDK imports. ADR-0008 records the comparison.
+- **Reflection:** Choose tools from evidence and record why. The same rule applies to search features: study Lucene, hnswlib, FAISS, and RocksDB before writing an index or a storage engine.
 
 ### L8. Make design decisions with costs, not preferences
 
 - **Situation:** A staff review of the first plan found 10 gaps (G1 to G10), for example durability on crash, filter performance, and hybrid-score fusion.
+- **Task:** Close each gap with a decision that states its cost and the measurement that will confirm it.
 - **Action:** I wrote 13 proposals (P1 to P13) and recorded each accepted decision in an ADR with its alternatives. Examples:
   - **Durability:** a write-ahead log with checksums and sequence numbers, and a SQLite manifest as the single commit point. Replay is idempotent.
   - **Index build cost:** HNSW graphs are built only at compaction. Segments below 20,000 rows are searched exactly, because a graph costs more than it saves at that size.
@@ -74,11 +91,70 @@ This file records what the project taught, with the evidence for each lesson. Ea
   - **Hybrid search:** Reciprocal Rank Fusion (k = 60) combines BM25 and vector results, because BM25 scores and vector distances are on different scales.
   - **Quantization:** int8 with per-dimension ranges from the 0.1% and 99.9% quantiles, with float32 kept for rerank.
 - **Result:** Every phase has acceptance criteria that a benchmark can check. These are decisions; Phases 1 and 2 will measure them and add the results here.
-- **Skill shown:** Search architecture is a set of trade-offs between recall, latency, memory, and durability. State each trade-off and the measurement that will confirm it.
+- **Reflection:** Search architecture is a set of trade-offs between recall, latency, memory, and durability. State each trade-off and the measurement that will confirm it, so that data can overturn a decision.
 
 ### L9. Choose infrastructure for its lifetime
 
 - **Situation:** Java 27 was the newest release, but it is not a long-term-support release.
+- **Task:** Choose a Java version for long-lived storage code.
 - **Action:** The project targets Java 25 (LTS). It does not use the incubator Vector API until that API is final.
-- **Result:** A stable platform for long-lived storage code.
-- **Skill shown:** A database outlives its first release. Choose dependencies for the support window, not only for new features.
+- **Result:** A stable platform with a long support window.
+- **Reflection:** A database outlives its first release. Choose dependencies for the support window, not only for new features.
+
+### L10. A quality gate that only reports is not a gate
+
+- **Situation:** Phase 0 reported "zero warnings". In Phase 1, a full build showed an Error Prone warning in `VectorRecord` that was already in the Phase 0 code.
+- **Task:** Find why the check missed the warning, and make sure no warning can pass again.
+- **Action:** I found the cause: the Phase 0 check used `mvn -q`, which hides warnings. I fixed the warning, set `failOnWarning` in the compiler plugin, and corrected the earlier claim in the report.
+- **Result:** Any compiler, Error Prone, or NullAway warning now fails the build, locally and in CI. The rule no longer depends on how a person reads the log.
+- **Reflection:** When a check fails in silence, fix the mechanism, not only the symptom, and report the earlier wrong claim openly. Next time, I would make the gate fail the build from the first day.
+
+## Phase 1: Storage engine
+
+### L11. Copy proven designs, and know where yours differs
+
+- **Situation:** The write-ahead log must keep every acknowledged write through a crash. It must also tell a torn last write (safe to drop) from corruption (not safe to drop).
+- **Task:** Design a WAL format and replay rule that never drops an acknowledged write in silence.
+- **Action:** I read the LevelDB and RocksDB log formats and the Lucene commit, live-docs, and file-deletion code before writing the WAL. I took one WAL file per memtable (deleted after flush, never truncated), the directory sync before a commit, and Lucene's checksummed file footers. I found one gap: when the checksum does not cover the length, a corrupt length in a middle frame can look like a torn tail, and replay then drops later acknowledged writes in silence. LevelDB limits this with 32 KB blocks. I gave the frame header its own CRC32C instead.
+- **Result:** Two exhaustive tests prove the replay rule. One cuts the file at every byte offset: replay always returns exactly the complete frames. One flips each byte of the file: a change before the last frame always stops the open, and is never dropped in silence. A separate test proves that a corrupt middle-frame length is detected.
+- **Reflection:** Read the source of systems that have run in production for years, adopt their failure handling, and test the failure modes exhaustively, not by example. Know exactly where your design differs from theirs, and why.
+
+### L12. Two durable stores need one ordering rule
+
+- **Situation:** A write goes to two durable stores: the WAL and the SQLite records table. The plan said "write SQLite after the WAL append". In "per interval" durability mode, the WAL append reaches the disk only at the next `force`, but a SQLite commit reaches the disk at once.
+- **Task:** Keep the two stores consistent through a crash at any point, in both durability modes.
+- **Action:** I traced a crash in that window. SQLite keeps a new version of a record, the WAL loses it, and the old version in a flushed segment no longer has a matching row. I changed the rule to an invariant: the records table is never ahead of the durable WAL. Batches are written to SQLite only after the WAL `force` that covers them. I also checked replay with deletes: an upsert applies only above the stored sequence number, a delete only removes older versions, and a test replays every crash prefix.
+- **Result:** The invariant holds in both durability modes. Metadata is stored in the same type-preserving binary form as the WAL, because JSON would change `Integer` to `Long` after recovery and change filter results.
+- **Reflection:** Reason about crash windows between stores, not only within one store, and state the rule as an invariant that code and tests can check. I found this at design time, before the code, which is the cheapest time to find it.
+
+### L13. Measure the cost of an abstraction before you build on it
+
+- **Situation:** Segments are memory-mapped files, read through the Foreign Function and Memory API (`MemorySegment`), as Lucene does. Every exact search scans them in place. The earlier code scanned a heap `float[]`.
+- **Task:** Make sure that the move from heap arrays to mapped files does not slow down search, before the engine depends on it.
+- **Action:** I read Lucene's `CodecUtil` (file header and checksum footer) and its flat vector format (vector data aligned at 4096 bytes), and used both. I chose `MemorySegment` over `MappedByteBuffer`: it has no 2 GiB limit, so the plan's chunked mapping was no longer needed. Then I wrote a JMH benchmark that runs the same dot-product loop over a heap array and over the mapped segment.
+- **Result:** 3.01 ms against 3.07 ms for 100,000 vectors of 128 dimensions, and 31.3 ms against 32.2 ms at 768 dimensions: no measurable cost. The result is in `benchmarks/reports/segment-scan.md`. Tests also prove that every changed byte in a segment file is detected at open, and that a read after close fails safely instead of reading freed memory.
+- **Reflection:** A storage abstraction can quietly cost a factor in the hot loop. Measure it with the real loop before building on it. The page cache was warm in this test; a cold-read test belongs to the Phase 1 benchmark.
+
+### L14. Trace recovery before you fix the schema
+
+- **Situation:** The records table cleared a record's location on upsert and removed the row on delete. This was simple, and every records-table test passed.
+- **Task:** Join the WAL, the records table, the segments, and the manifest into one durable collection that recovers after a crash.
+- **Action:** Before I wrote the collection, I traced a crash after an update of a flushed ID: the WAL frame and the records-table row are durable, and the tombstone for the old segment row is not yet committed. Recovery then had no way to find that segment row, so the old version would come back in search. I changed the schema: each row keeps the location and sequence number of its newest flushed version (`seg_seq`), and a deleted ID keeps a marked row until its tombstone commits. A pending tombstone is then any row with `seg_seq < seq`, which one SQL query rebuilds. I also added a fault-injection hook at the four crash points that ADR-0001 names, and a test for each.
+- **Result:** All four crash tests pass: after a crash at each point, a reopen returns every acknowledged write, no deleted or replaced version comes back, and no left-over file stays. A random test with three metrics, many flushes, updates of flushed IDs, and deletes gives the same top-10 results as brute force, before and after a reopen. 76 core tests pass.
+- **Reflection:** Unit tests of each part could not find this gap. Only a trace of the whole recovery path did. For each piece of state that only memory holds, ask how recovery rebuilds it.
+
+### L15. Prove that a new test can fail
+
+- **Situation:** Compaction copies rows that have a pending tombstone, and then rebuilds the pending tombstones from the records table. Without the rebuild, an old version of a record would come back in search after a compaction.
+- **Task:** Make sure that the tests detect this fault, and do not only pass.
+- **Action:** I wrote a test that compacts while the memtable holds a newer version of a copied row, and compares search results with brute force. Then I removed the rebuild call for one run, as a manual mutation test.
+- **Result:** With the call removed, the new test failed. With the call in place, all 85 core tests pass.
+- **Reflection:** A test that was never seen to fail proves little. For each fix of a correctness rule, remove the fix once and watch the test fail.
+
+### L16. Publish state that must agree in one step
+
+- **Situation:** A search reads two things: the memtable, which holds the new version of an updated ID, and the pending tombstones, which hide the old version in a segment. A writer changes both.
+- **Task:** Let searches run during writes, flushes, and compactions without the writer lock, and never show an ID twice.
+- **Action:** I made the segment state an immutable snapshot (segment list, deleted rows, pending tombstones). A writer changes the memtable and publishes the new snapshot under one write lock; a search scores the memtable and takes the snapshot under the read lock, then scores the segments without a lock. Mapped segments are reference-counted, so a compaction unmaps an input only after the last search that uses it ends. For the test, each ID keeps one fixed vector, so a query with that vector puts every visible version of the ID at the top, and a stale version shows as a duplicate.
+- **Result:** Four reader threads searched during 300 write batches with many flushes and compactions, and saw no duplicate and no error. When I unmapped compacted segments at once (a mutation), two of the three concurrency tests failed with "Already closed". 88 core tests pass.
+- **Reflection:** Two pieces of state that must agree for a reader must also change together for that reader. Design the test so that the race, if it exists, gives a visible wrong answer.

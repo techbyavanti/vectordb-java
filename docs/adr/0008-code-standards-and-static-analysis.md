@@ -45,7 +45,7 @@ The repositories named "Java best practices" or "Spring Boot best practices" on 
 ## Decision
 
 1. Style: Google Java Style, applied by google-java-format through the Spotless Maven plugin. `mvn verify` fails on a format difference.
-2. Static analysis: Error Prone on every compile.
+2. Static analysis: Error Prone on every compile. The compiler plugin sets `failOnWarning`, so every compiler, Error Prone, and NullAway warning fails the build.
 3. Null safety: NullAway in JSpecify mode, as an error. Every package is `@NullMarked`. JSpecify is a compile-time dependency only (`optional`).
 4. Architecture: ArchUnit tests check the ADR rules, starting with "the core depends only on the JDK" (ADR-0007).
 5. Build hygiene: Maven Enforcer (JDK 25 or later, Maven 3.9 or later, dependency convergence) and a JaCoCo coverage report.
@@ -57,7 +57,7 @@ The repositories named "Java best practices" or "Spring Boot best practices" on 
 - The code uses 2-space indents and 100-column lines.
 - Error Prone needs `--add-exports` flags for `jdk.compiler`. They are in `.mvn/jvm.config`.
 - `scripts/test.sh` needs the JSpecify jar from the local Maven cache (one `mvn verify` puts it there).
-- New warnings fail code review. Suppressions need a reason in a comment.
+- A new warning fails the build. Suppressions need a reason in a comment.
 - No coverage minimum is set yet. Phase 1 sets one after the storage engine exists.
 
 ## Alternatives considered

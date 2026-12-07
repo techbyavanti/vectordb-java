@@ -26,7 +26,7 @@ These rules apply to all code in this repository. The build enforces the rules m
 | Coverage report | JaCoCo | `mvn verify`, then `*/target/site/jacoco/` | `verify`, CI artifact |
 | JDK-only checks | `scripts/test.sh` | `./scripts/test.sh` | CI |
 
-The build must have zero compiler, Error Prone, and Maven warnings. If you must suppress a warning, use `@SuppressWarnings("<CheckName>")` on the smallest scope, and write a comment that gives the reason.
+The build must have zero compiler, Error Prone, and Maven warnings. The compiler plugin has `failOnWarning`, so a compiler, Error Prone, or NullAway warning fails the build. Do not use `mvn -q` to check for warnings: it hides them. If you must suppress a warning, use `@SuppressWarnings("<CheckName>")` on the smallest scope, and write a comment that gives the reason.
 
 ## 3. Java rules
 
@@ -51,7 +51,7 @@ The build must have zero compiler, Error Prone, and Maven warnings. If you must 
 5. Do not catch an exception and then ignore it. Do not catch `Exception` or `Throwable`, except at a top-level boundary.
 6. Use try-with-resources for every `Closeable`.
 7. Every public class states in its Javadoc whether it is thread-safe.
-8. The core has no runtime dependencies (ADR-0007) **[build: ArchUnit]**.
+8. The core code imports only JDK and JSpecify packages. Its one runtime dependency is the SQLite JDBC driver, used only through `java.sql` (ADR-0007) **[build: ArchUnit]**.
 
 ### Performance-critical code (scoring, graph search, I/O)
 

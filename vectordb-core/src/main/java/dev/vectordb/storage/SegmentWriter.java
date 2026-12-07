@@ -1,0 +1,218 @@
+package dev.vectordb.storage;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Objects;
+import java.util.zip.CRC32C;
+
+/**
+ * Writes one immutable segment file ({@link SegmentFormat}). The file is forced before {@link
+ * #write} returns. The caller forces the directory and then commits the manifest; until then the
+ * file is not part of the collection, and recovery deletes it.
+ *
+ * <p>This class is thread-safe (it has no state).
+ */
+public final class SegmentWriter {
+
+  private static final int BUFFER_BYTES = 1 << 20;
+
+  private SegmentWriter() {}
+
+  /**
+   * Writes a segment.
+   *
+   * @param vectors row-major, {@code rows * dim} values, already normalized for cosine
+   * @param ids one record ID per row
+   * @param seqs one sequence number per row
+   * @param metadata one {@link MetadataCodec} encoding per row
+   * @throws java.nio.file.FileAlreadyExistsException if the file exists
+   * @throws IllegalArgumentException if the array lengths do not match {@code rows} and {@code dim}
+   */
+  public static void write(
+      Path file,
+      long segmentId,
+      int dim,
+      int rows,
+      float[] vectors,
+      String[] ids,
+      long[] seqs,
+      byte[][] metadata)
+      throws IOException {
+    Objects.requireNonNull(file, "file");
+    if (dim < 1 || rows < 0) {
+      throw new IllegalArgumentException("dim must be >= 1 and rows >= 0");
+    }
+    if ((long) rows * dim > vectors.length
+        || ids.length < rows
+        || seqs.length < rows
+        || metadata.length < rows) {
+      throw new IllegalArgumentException("arrays shorter than rows = " + rows);
+    }
+    byte[][] idBytes = new byte[rows][];
+    long idTotal = 0;
+    long metaTotal = 0;
+    for (int r = 0; r < rows; r++) {
+      idBytes[r] = ids[r].getBytes(StandardCharsets.UTF_8);
+      idTotal += idBytes[r].length;
+      metaTotal += metadata[r].length;
+    }
+    long vectorsOffset = SegmentFormat.DATA_ALIGN;
+    long normsOffset = vectorsOffset + 4L * rows * dim;
+    long seqsOffset = SegmentFormat.align(normsOffset + 4L * rows, 8);
+    long idIndexOffset = seqsOffset + 8L * rows;
+    long idBytesOffset = idIndexOffset + 4L * (rows + 1);
+    long metaIndexOffset = SegmentFormat.align(idBytesOffset + idTotal, 8);
+    long metaBytesOffset = metaIndexOffset + 8L * (rows + 1);
+    long footerOffset = metaBytesOffset + metaTotal;
+    if (idTotal > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException("record IDs exceed 2 GiB in one segment");
+    }
+
+    try (FileChannel ch =
+            FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        Out out = new Out(ch)) {
+      ByteBuffer header = ByteBuffer.allocate(SegmentFormat.DATA_ALIGN).order(SegmentFormat.ORDER);
+      header.putInt(SegmentFormat.H_MAGIC, SegmentFormat.MAGIC);
+      header.putInt(SegmentFormat.H_VERSION, SegmentFormat.VERSION);
+      header.putLong(SegmentFormat.H_SEGMENT_ID, segmentId);
+      header.putInt(SegmentFormat.H_DIM, dim);
+      header.putInt(SegmentFormat.H_ROWS, rows);
+      header.putLong(SegmentFormat.H_NORMS, normsOffset);
+      header.putLong(SegmentFormat.H_SEQS, seqsOffset);
+      header.putLong(SegmentFormat.H_ID_INDEX, idIndexOffset);
+      header.putLong(SegmentFormat.H_ID_BYTES, idBytesOffset);
+      header.putLong(SegmentFormat.H_META_INDEX, metaIndexOffset);
+      header.putLong(SegmentFormat.H_META_BYTES, metaBytesOffset);
+      header.putLong(SegmentFormat.H_FOOTER, footerOffset);
+      out.put(header.array());
+
+      long n = (long) rows * dim;
+      for (long i = 0; i < n; i++) {
+        out.putFloat(vectors[(int) i]);
+      }
+      for (int r = 0; r < rows; r++) {
+        double s = 0;
+        int base = r * dim;
+        for (int j = 0; j < dim; j++) {
+          float x = vectors[base + j];
+          s += (double) x * x;
+        }
+        out.putFloat((float) s);
+      }
+      out.padTo(seqsOffset);
+      for (int r = 0; r < rows; r++) {
+        out.putLong(seqs[r]);
+      }
+      int idPos = 0;
+      out.putInt(0);
+      for (int r = 0; r < rows; r++) {
+        idPos += idBytes[r].length;
+        out.putInt(idPos);
+      }
+      for (int r = 0; r < rows; r++) {
+        out.put(idBytes[r]);
+      }
+      out.padTo(metaIndexOffset);
+      long metaPos = 0;
+      out.putLong(0);
+      for (int r = 0; r < rows; r++) {
+        metaPos += metadata[r].length;
+        out.putLong(metaPos);
+      }
+      for (int r = 0; r < rows; r++) {
+        out.put(metadata[r]);
+      }
+      if (out.position() != footerOffset) {
+        throw new IllegalStateException("layout error: " + out.position() + " != " + footerOffset);
+      }
+      out.putInt(SegmentFormat.FOOTER_MAGIC);
+      out.putInt(0); // algorithm: CRC32C
+      out.putChecksum();
+      out.flush();
+      ch.force(true);
+    }
+  }
+
+  /** Buffered little-endian output that tracks a CRC32C of everything written. */
+  private static final class Out implements AutoCloseable {
+    private final FileChannel ch;
+    private final ByteBuffer buf = ByteBuffer.allocate(BUFFER_BYTES).order(SegmentFormat.ORDER);
+    private final CRC32C crc = new CRC32C();
+    private long position;
+
+    Out(FileChannel ch) {
+      this.ch = ch;
+    }
+
+    long position() {
+      return position;
+    }
+
+    void ensure(int bytes) throws IOException {
+      if (buf.remaining() < bytes) {
+        flush();
+      }
+    }
+
+    void putFloat(float v) throws IOException {
+      ensure(4);
+      buf.putFloat(v);
+      position += 4;
+    }
+
+    void putInt(int v) throws IOException {
+      ensure(4);
+      buf.putInt(v);
+      position += 4;
+    }
+
+    void putLong(long v) throws IOException {
+      ensure(8);
+      buf.putLong(v);
+      position += 8;
+    }
+
+    void put(byte[] b) throws IOException {
+      int off = 0;
+      while (off < b.length) {
+        ensure(1);
+        int n = Math.min(buf.remaining(), b.length - off);
+        buf.put(b, off, n);
+        off += n;
+        position += n;
+      }
+    }
+
+    void padTo(long offset) throws IOException {
+      while (position < offset) {
+        ensure(1);
+        buf.put((byte) 0);
+        position++;
+      }
+    }
+
+    /** Writes the CRC32C of every byte written so far, as an 8-byte value. */
+    void putChecksum() throws IOException {
+      flush();
+      putLong(crc.getValue());
+    }
+
+    void flush() throws IOException {
+      buf.flip();
+      crc.update(buf.duplicate());
+      while (buf.hasRemaining()) {
+        ch.write(buf);
+      }
+      buf.clear();
+    }
+
+    @Override
+    public void close() throws IOException {
+      flush();
+    }
+  }
+}

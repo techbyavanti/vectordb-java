@@ -26,7 +26,7 @@ Do not write an unfamiliar feature from scratch. First, search GitHub for open-s
 
 - `docs/plan.md` and `docs/adr/*.md` are the source of truth for the plan.
 - Every decision, change of scope, or new finding updates the plan and the affected ADRs in the same change.
-- `docs/lessons-learned.md` gets a new lesson for each important finding (situation, action, result, skill shown). Use only facts that the project produced.
+- `docs/lessons-learned.md` gets a new lesson for each important finding in STARR format (Situation, Task, Action, Result, Reflection). Use only facts that the project produced.
 - ADRs show only the current decision. When a decision changes, rewrite the ADR completely as the new version. Do not keep history: no "amended", "was", "changed from", "superseded" notes, and no history sections. Git keeps the history.
 
 ## Code standards

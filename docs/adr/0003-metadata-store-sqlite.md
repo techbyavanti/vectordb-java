@@ -1,37 +1,62 @@
 # ADR-0003: Metadata store is SQLite (through JDBC)
 
 Status: Accepted
-Date: 2026-12-04
+Date: 2026-12-06
 
 ## Context
 
-Each record has an ID, a JSON metadata object, and optional text. The store must find records by ID, filter by metadata, and run keyword search. By default, it must run without a separate server.
+Each record has an ID, metadata, and optional text. The store must find records by ID, filter by metadata, and run keyword search. By default, it must run without a separate server.
+
+## Open-source design compared
+
+Chroma (GitHub `chroma-core/chroma`, `chromadb/migrations/metadb`) keeps vector-record metadata in SQLite. Its schema, read on 2026-12-06:
+
+- `embeddings` table: one row per record per segment, with a sequence number.
+- `embedding_metadata` table: one row per metadata key, with typed columns (`string_value`, `int_value`, `float_value`, `bool_value`) and one partial index per type. Filters run in SQL. Only scalar values are supported.
+- An FTS5 table over string values. A later migration changed its tokenizer to trigram.
+- Numbered migration files. One migration converts the sequence number from an 8-byte `BLOB` to `INTEGER`.
+
+What this project takes from it: numbered schema migrations, sequence numbers as `INTEGER` from the start, and, for Phase 2, the typed key-value table with partial indexes as the first option for SQL filters.
 
 ## Decision
 
-Use SQLite through the `sqlite-jdbc` driver (`org.xerial:sqlite-jdbc`) for:
+1. **Driver:** `org.xerial:sqlite-jdbc`. The core code imports only `java.sql`; the driver is loaded through JDBC. A test checks that the driver has FTS5 with `bm25()` and the JSON functions.
+2. **One database file per collection:** `collection.db`. It holds the collection settings (dimension and metric; an open with other values is refused), the records table, the manifest tables `manifest` and `segments` (ADR-0001 decision 7), and, from Phase 2, the FTS5 index (ADR-0006).
+3. **Settings:** `journal_mode=WAL` and `synchronous=FULL`, so that a committed transaction survives a power loss.
+4. **Schema version:** `PRAGMA user_version`. Code applies numbered migrations in one transaction at open. A database with a newer version than the code supports does not open.
+5. **Records table** (schema version 1):
 
-- The records table, keyed by record ID: metadata (JSON), text, sequence number, and location (segment and row). The location is empty while the record is in the memtable.
-- The FTS5 keyword index over all records (ADR-0006).
-- Collection configuration, the segment manifest, and the generation number (ADR-0001).
+   | Column | Type | Content |
+   |---|---|---|
+   | `key` | `INTEGER PRIMARY KEY` | Stable integer key, kept on update. The FTS5 index uses it as its row ID. |
+   | `id` | `TEXT NOT NULL UNIQUE` | Record ID |
+   | `seq` | `INTEGER NOT NULL` | Sequence number of the newest version |
+   | `deleted` | `INTEGER NOT NULL` | 1 when the newest version is a delete. The row stays until the flush that commits its tombstone. |
+   | `metadata` | `BLOB NOT NULL` | Metadata in the binary encoding that keeps Java value types (`Integer` stays `Integer`), the same encoding as the WAL |
+   | `text` | `TEXT` | Optional text (P13) |
+   | `segment`, `seg_row`, `seg_seq` | `INTEGER` | Location and sequence number of the newest flushed version. All empty until the first flush of the ID. |
 
-Write rules:
-
-- Upsert and delete write the records table and the FTS5 rows at write time, in one transaction per batch, after the WAL append.
-- WAL replay writes the same rows again. The result is the same (idempotent).
-- A flush or a compaction writes the record locations in the manifest transaction.
+   The newest version is in a segment when `seg_seq = seq`. When `seg_seq < seq`, the segment row is a pending tombstone (ADR-0001 decision 2). Partial indexes find records by location, the pending tombstones (`WHERE seg_seq < seq`), and the deleted rows to remove at flush.
+6. **Write rules:**
+   - The records table is never ahead of the durable WAL. A batch is written to the records table only after the `force` of its WAL frame. In "per interval" durability mode, the batches that wait for the next WAL `force` are written together after it, in one transaction.
+   - One transaction per batch: the batch is all or nothing.
+   - An upsert or a delete changes a row only when its sequence number is higher than the stored one. Neither changes the flushed location. A full, in-order replay of the WAL therefore gives the same table, however much of it was already applied.
+   - A flush or a compaction writes the record locations in the manifest transaction. A location applies only when the stored flushed version is not newer. The same transaction removes the deleted rows at or below the new flushed sequence number.
+7. **Metadata filters:** in Phase 1, search evaluates filters in Java on decoded metadata. Phase 2 measures SQL filters (a Chroma-style typed key-value table, or JSON expression indexes) and decides.
+8. **Native access:** the driver loads a native library. JDK 24 and later warn about this unless the JVM runs with `--enable-native-access=ALL-UNNAMED`. Tests run with this flag. Applications that use the core must set it.
 
 ## Consequences
 
-- The core has no SQLite dependency before Phase 1.
-- The driver must include FTS5. Verify this in the first Phase 1 build.
-- Vectors stay out of SQLite (ADR-0001). The location links each record to its vector.
-- Each write batch causes one SQLite transaction. This cost is measured in Phase 1.
+- Each write batch causes one SQLite transaction. This cost is measured in Phase 1 with the WAL group-commit benchmark.
+- The metadata column is not readable by SQL. SQL filters need a separate index (decision 7).
 - SQLite allows one writer at a time. Writes are serialized per collection. This is acceptable for version 1.
-- Metadata filters on large collections can need JSON indexes. Phase 2 measures this.
+- Vectors stay out of SQLite (ADR-0001). The location links each record to its vector.
 
 ## Alternatives considered
 
+- **Metadata as JSON text.** Readable by SQL, but JSON has one number type, so `Integer` and `Long`, or `Float` and `Double`, come back as a different type after recovery, and `Filters.equal` then gives a different result. Rejected for the stored copy. JSON indexes remain an option for Phase 2 filters.
+- **Write SQLite before the WAL force.** In "per interval" mode, the records table could then hold a write that the WAL lost in a crash. Rejected (decision 6).
+- **Clear the location on upsert and remove the row on delete.** Simpler rows, but after a crash, recovery cannot find the segment row that holds the old version, and the old version comes back. Rejected (decision 5).
 - **Write SQLite only at flush, keyed by row.** No database write per upsert, but the memtable then needs its own keyword index, and the two indexes have different statistics (ADR-0006). Rejected.
 - **Parquet for metadata.** Good columnar reads, but a large dependency and no transactions for the manifest. Rejected for version 1.
 - **PostgreSQL.** Better concurrency, but it needs a server. Deferred.
