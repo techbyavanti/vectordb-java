@@ -109,6 +109,25 @@ class RecordStoreTest {
     }
   }
 
+  /**
+   * Sync rule: full syncs ({@code F_FULLFSYNC} on macOS) for commit points, {@code NORMAL} for
+   * records-table batches, which the WAL replay can write again. A commit point leaves the level at
+   * {@code NORMAL} (SQLite values: 1 = NORMAL, 2 = FULL).
+   */
+  @Test
+  void commitPointsSyncFullyAndBatchesDoNot() throws IOException {
+    try (RecordStore s = RecordStore.open(db())) {
+      assertEquals("1", s.pragma("fullfsync"));
+      assertEquals("1", s.pragma("synchronous"));
+      s.replaceSetting("k", "v1");
+      assertEquals("1", s.pragma("synchronous"));
+      s.commit(new Manifest.Commit(List.of(), List.of(), List.of(), List.of(), 0));
+      assertEquals("1", s.pragma("synchronous"));
+      s.replaceSetting("k", "v2");
+      assertEquals(java.util.Optional.of("v2"), s.setting("k"));
+    }
+  }
+
   @Test
   void dataSurvivesReopen() throws IOException {
     try (RecordStore s = RecordStore.open(db())) {
@@ -120,10 +139,9 @@ class RecordStoreTest {
   }
 
   @Test
-  void durabilitySettingsAreOn() throws IOException {
+  void journalModeAndSchemaVersionAreSet() throws IOException {
     try (RecordStore s = RecordStore.open(db())) {
       assertEquals("wal", s.pragma("journal_mode"));
-      assertEquals("2", s.pragma("synchronous"), "2 is FULL");
       assertEquals(Integer.toString(RecordStore.SCHEMA_VERSION), s.pragma("user_version"));
     }
   }

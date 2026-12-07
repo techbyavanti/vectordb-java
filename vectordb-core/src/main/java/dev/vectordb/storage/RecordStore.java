@@ -41,8 +41,12 @@ import org.jspecify.annotations.Nullable;
  * <p>Commit point: {@link #commit} changes the manifest and the record locations of a flush or a
  * compaction in one transaction. Call it only after every new file and the directory are forced.
  *
- * <p>SQLite runs with {@code journal_mode=WAL} and {@code synchronous=FULL}, so that a committed
- * transaction survives a power loss.
+ * <p>Sync rule. SQLite runs with {@code journal_mode=WAL} and {@code fullfsync=ON} (macOS: {@code
+ * F_FULLFSYNC}, which flushes the drive cache; a plain {@code fsync} does not). Commit points (the
+ * schema, settings, and {@link #commit}) use {@code synchronous=FULL}: they survive a power loss,
+ * and so does every earlier transaction, because the sync covers the whole SQLite WAL. Records
+ * table batches ({@link #apply}) use {@code synchronous=NORMAL}: a power loss can roll back the
+ * last ones, and the WAL replay on open writes them again.
  *
  * <p>This class is not thread-safe. The single writer thread of a collection owns it.
  */
@@ -163,9 +167,11 @@ public final class RecordStore implements Closeable {
     try {
       try (Statement st = c.createStatement()) {
         st.execute("PRAGMA journal_mode=WAL");
+        st.execute("PRAGMA fullfsync=ON");
         st.execute("PRAGMA synchronous=FULL");
+        migrate(c);
+        st.execute("PRAGMA synchronous=NORMAL");
       }
-      migrate(c);
       c.setAutoCommit(false);
       return new RecordStore(c);
     } catch (SQLException e) {
@@ -239,17 +245,38 @@ public final class RecordStore implements Closeable {
    * @throws IOException if a key is already set (nothing is written)
    */
   public void putSettings(Map<String, String> settings) throws IOException {
-    try (PreparedStatement st =
-        connection.prepareStatement("INSERT INTO settings (key, value) VALUES (?, ?)")) {
-      for (Map.Entry<String, String> e : settings.entrySet()) {
-        st.setString(1, e.getKey());
-        st.setString(2, e.getValue());
-        st.executeUpdate();
+    try {
+      beginSynced();
+      try (PreparedStatement st =
+          connection.prepareStatement("INSERT INTO settings (key, value) VALUES (?, ?)")) {
+        for (Map.Entry<String, String> e : settings.entrySet()) {
+          st.setString(1, e.getKey());
+          st.setString(2, e.getValue());
+          st.executeUpdate();
+        }
       }
-      connection.commit();
+      commitSynced();
     } catch (SQLException e) {
       rollbackAfter(e);
       throw new IOException("settings write failed", e);
+    }
+  }
+
+  /** Sets or replaces one setting, for a value that can change between opens. */
+  public void replaceSetting(String key, String value) throws IOException {
+    try {
+      beginSynced();
+      try (PreparedStatement st =
+          connection.prepareStatement(
+              "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")) {
+        st.setString(1, key);
+        st.setString(2, value);
+        st.executeUpdate();
+      }
+      commitSynced();
+    } catch (SQLException e) {
+      rollbackAfter(e);
+      throw new IOException("settings write failed: " + key, e);
     }
   }
 
@@ -264,28 +291,23 @@ public final class RecordStore implements Closeable {
    */
   public void apply(long firstSequence, List<? extends WalOperation> operations)
       throws IOException {
+    apply(List.of(new WalBatch(firstSequence, List.copyOf(operations))));
+  }
+
+  /**
+   * Applies WAL batches, in order, in one transaction: all or nothing.
+   *
+   * @throws IllegalArgumentException if a metadata value has an unsupported type (nothing is
+   *     written)
+   */
+  public void apply(List<WalBatch> batches) throws IOException {
+    if (batches.isEmpty()) {
+      return;
+    }
+    long firstSequence = batches.getFirst().firstSequence();
     try {
-      long seq = firstSequence;
-      for (WalOperation op : operations) {
-        switch (op) {
-          case WalOperation.Upsert u -> {
-            upsert.setString(1, u.id());
-            upsert.setLong(2, seq);
-            upsert.setBytes(3, MetadataCodec.encode(u.metadata()));
-            if (u.text() == null) {
-              upsert.setNull(4, Types.VARCHAR);
-            } else {
-              upsert.setString(4, u.text());
-            }
-            upsert.executeUpdate();
-          }
-          case WalOperation.Delete d -> {
-            delete.setString(1, d.id());
-            delete.setLong(2, seq);
-            delete.executeUpdate();
-          }
-        }
-        seq++;
+      for (WalBatch batch : batches) {
+        applyBatch(batch);
       }
       connection.commit();
     } catch (SQLException e) {
@@ -297,9 +319,61 @@ public final class RecordStore implements Closeable {
     }
   }
 
+  private void applyBatch(WalBatch batch) throws SQLException {
+    long seq = batch.firstSequence();
+    for (WalOperation op : batch.operations()) {
+      switch (op) {
+        case WalOperation.Upsert u -> {
+          upsert.setString(1, u.id());
+          upsert.setLong(2, seq);
+          upsert.setBytes(3, MetadataCodec.encode(u.metadata()));
+          if (u.text() == null) {
+            upsert.setNull(4, Types.VARCHAR);
+          } else {
+            upsert.setString(4, u.text());
+          }
+          upsert.executeUpdate();
+        }
+        case WalOperation.Delete d -> {
+          delete.setString(1, d.id());
+          delete.setLong(2, seq);
+          delete.executeUpdate();
+        }
+      }
+      seq++;
+    }
+  }
+
+  /**
+   * Starts a transaction whose commit uses {@code synchronous=FULL}. End it with {@link
+   * #commitSynced} or {@link #rollbackAfter}. See the sync rule in the class comment.
+   */
+  private void beginSynced() throws SQLException {
+    setSynchronous("FULL");
+  }
+
+  /**
+   * Commits a {@link #beginSynced} transaction: it, and every earlier one, survive a power loss.
+   */
+  private void commitSynced() throws SQLException {
+    connection.commit();
+    setSynchronous("NORMAL");
+  }
+
+  /** SQLite refuses this pragma inside a transaction, so auto-commit is on while it runs. */
+  private void setSynchronous(String level) throws SQLException {
+    connection.setAutoCommit(true);
+    try (Statement st = connection.createStatement()) {
+      st.execute("PRAGMA synchronous=" + level);
+    } finally {
+      connection.setAutoCommit(false);
+    }
+  }
+
   private void rollbackAfter(Exception cause) {
     try {
       connection.rollback();
+      setSynchronous("NORMAL");
     } catch (SQLException rollbackFailure) {
       cause.addSuppressed(rollbackFailure);
     }
@@ -428,6 +502,7 @@ public final class RecordStore implements Closeable {
   public Manifest commit(Manifest.Commit commit) throws IOException {
     Objects.requireNonNull(commit, "commit");
     try {
+      beginSynced();
       Manifest current = readManifestInTransaction();
       Set<Long> live = new HashSet<>();
       for (Manifest.SegmentEntry s : current.segments()) {
@@ -523,7 +598,7 @@ public final class RecordStore implements Closeable {
         state.executeUpdate();
       }
       Manifest committed = readManifestInTransaction();
-      connection.commit();
+      commitSynced();
       return committed;
     } catch (SQLException e) {
       rollbackAfter(e);

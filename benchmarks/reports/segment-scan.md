@@ -1,4 +1,4 @@
-# Segment scan: memory-mapped MemorySegment compared with a heap array
+# Segment scan: memory-mapped float32 and int8 compared with a heap array
 
 Date: 2026-12-06. Machine: Apple M5, 16 GB. JVM: openjdk version "26.0.1" 2026-04-21. Bytecode target: Java 25.
 Command: `java -jar vectordb-bench/target/benchmarks.jar SegmentScanBench`
@@ -6,11 +6,20 @@ Command: `java -jar vectordb-bench/target/benchmarks.jar SegmentScanBench`
 
 Each operation computes the dot product of one query with all 100,000 rows. Vectors are random Gaussian.
 
-| Rows | Dim | Heap `float[]` (ms/op) | Mapped segment (ms/op) |
-|---|---|---|---|
-| 100,000 | 128 | 3.068 ± 0.056 | 3.013 ± 0.055 |
-| 100,000 | 768 | 32.220 ± 0.368 | 31.274 ± 1.009 |
+| Rows | Dim | Heap `float[]` (ms/op) | Mapped float32 (ms/op) | Mapped int8 codes (ms/op) |
+|---|---|---|---|---|
+| 100,000 | 128 | 3.208 ± 0.129 | 3.087 ± 0.093 | 3.934 ± 0.066 |
+| 100,000 | 768 | 34.013 ± 0.673 | 32.411 ± 0.959 | 36.301 ± 1.050 |
 
-Result: reading vectors in place from a memory-mapped segment costs the same as reading a heap array.
-Both loops are scalar (no Vector API, ADR-0007). The file is in the page cache in both runs; a cold
-read from disk costs more and is not measured here.
+Results:
+
+- Reading float32 vectors in place from a memory-mapped segment costs the same as reading a heap array.
+- The int8 scan reads 4 times fewer bytes, but it is 27% slower at 128 dimensions and 12% slower at
+  768 dimensions. The data is in memory, so the scan is limited by computation, not by memory traffic,
+  and the int8 loop converts each byte to a float before the multiply.
+- Two changes to the int8 loop were measured and rejected (128 dimensions): four independent sums,
+  4.373 ± 0.279 ms; a bulk copy of each row's codes to a `byte[]` first, 4.299 ± 0.207 ms. Both are slower
+  than the simple loop.
+
+All loops are scalar (no Vector API, ADR-0007). The file is in the page cache in all runs; a cold
+read from disk is not measured here.

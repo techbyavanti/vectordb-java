@@ -16,10 +16,10 @@ A new phase adds a new section.
 |---|---|
 | Relevance evaluation | Ranking metrics that match `pytrec_eval` on all 300 SciFact queries (L2) |
 | ANN benchmarking | Tie-aware recall after a root-cause analysis of SIFT misses (L3, L4) |
-| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays (L1, L6, L13) |
+| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays; an honest int8 latency result with its root cause (L1, L6, L13, L17) |
 | Search system design | Storage, index, filter, and hybrid-fusion decisions with costs and alternatives (L8) |
 | Engineering judgment | Research of open-source tools before building, LTS choice, zero-warning build (L7, L9, L10) |
-| Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search (L11, L12, L14, L15, L16) |
+| Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search; durability modes from Elasticsearch and PostgreSQL, and a macOS power-loss gap found by measuring the sync calls (L11, L12, L14, L15, L16, L18) |
 | Reproducibility | Pinned toolchains, recorded environments, scripted datasets (L5, L6) |
 
 ## Phase 0: Foundations
@@ -158,3 +158,19 @@ A new phase adds a new section.
 - **Action:** I made the segment state an immutable snapshot (segment list, deleted rows, pending tombstones). A writer changes the memtable and publishes the new snapshot under one write lock; a search scores the memtable and takes the snapshot under the read lock, then scores the segments without a lock. Mapped segments are reference-counted, so a compaction unmaps an input only after the last search that uses it ends. For the test, each ID keeps one fixed vector, so a query with that vector puts every visible version of the ID at the top, and a stale version shows as a duplicate.
 - **Result:** Four reader threads searched during 300 write batches with many flushes and compactions, and saw no duplicate and no error. When I unmapped compacted segments at once (a mutation), two of the three concurrency tests failed with "Already closed". 88 core tests pass.
 - **Reflection:** Two pieces of state that must agree for a reader must also change together for that reader. Design the test so that the race, if it exists, gives a visible wrong answer.
+
+### L17. A smaller format is not a faster scan until you measure it
+
+- **Situation:** ADR-0005 expected int8 codes to make search faster, because a scan reads 4 times fewer bytes.
+- **Task:** Build int8 storage with float32 rerank, and check recall and latency on real data.
+- **Action:** I compared Lucene, FAISS, and Qdrant, and chose per-dimension ranges (FAISS), a fixed-seed sample of 25,000 rows (Lucene), and rescoring with oversampling (Qdrant). I folded the decode into the query, so each row costs one dot product with its codes. I measured SIFT and GloVe (200,000 rows) with oversample 0 to 8, and then the scan loops alone with JMH. I also tried two loop changes and measured each.
+- **Result:** Recall met the target: 0.9999 (SIFT) and 0.999 (GloVe) with oversample 4, against 0.9894 and 0.9702 without rerank. Scan data was 4 times smaller. But p50 latency was 28% to 37% higher than float32. JMH showed that the int8 loop itself is 12% to 27% slower: with the data in memory, the scan is limited by computation, and each byte is converted to a float. Both loop changes were slower too (4.37 and 4.30 ms against 3.93 ms).
+- **Reflection:** A format that reads fewer bytes helps only when bytes are the bottleneck. I recorded the result as it is, kept the simplest loop, and wrote down the next step (integer dot products or the Vector API) instead of claiming a speed-up. The cold-read test will show where int8 helps.
+
+### L18. Measure what a sync call costs before you trust it
+
+- **Situation:** The write-throughput benchmark showed 4 ms per write with durability "per request". Each write had two syncs: the WAL `force` and the SQLite commit (`synchronous=FULL`).
+- **Task:** Find where the 4 ms goes, and make "per interval" durability cheaper.
+- **Action:** I timed each sync alone. A `FileChannel.force` cost 3.8 ms. Switching SQLite to `synchronous=NORMAL` saved only 0.02 ms per write, so the SQLite commit did almost no work. I read the sources: since JDK 9, `force` on macOS uses `F_FULLFSYNC`, which flushes the drive cache (JDK-8080589), but SQLite uses a plain `fsync` unless `PRAGMA fullfsync=ON`. So a manifest commit was not safe from a power loss, while the old WAL files were deleted after it. I set `fullfsync=ON`, kept `synchronous=FULL` only for commit points, and used `NORMAL` for records-table batches, which the WAL replays. A test checks the pragmas after each kind of commit.
+- **Result:** A commit point now costs 4.0 ms (a real flush), a records-table batch 0.13 ms. Per-request throughput did not change (258 records/s at batch size 1), so the fix costs nothing. "Per interval" writes reached about 95,000 records/s.
+- **Reflection:** A sync that is too fast is a warning, not good news. I found the gap only because I broke one number into its parts. Next time I will measure each durability primitive on the target platform at the start, and write down what it really flushes.

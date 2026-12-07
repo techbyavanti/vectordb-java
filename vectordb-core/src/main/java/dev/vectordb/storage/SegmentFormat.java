@@ -17,8 +17,14 @@ import java.nio.ByteOrder;
  * idBytesOffset     UTF-8 record IDs
  * metaIndexOffset   int64[rows + 1]                 byte offsets into the metadata bytes
  * metaBytesOffset   metadata, {@link MetadataCodec} encoding
+ * quantOffset       (int8 only) lo float32[dim], step float32[dim], qnorms float32[rows]
+ * codesOffset       (int8 only) codes uint8[rows * dim]   (aligned to 64 bytes)
  * footerOffset      footer: magic, algorithm (0 = CRC32C), checksum
  * </pre>
+ *
+ * <p>The int8 section (ADR-0005) holds the per-dimension ranges of {@link Int8Quantizer}, the
+ * squared norm of each decoded vector (for L2), and the codes. A segment without codes has 0 in
+ * both header fields.
  *
  * <p>The footer checksum covers every byte before the checksum field, as in Lucene's {@code
  * CodecUtil} footer.
@@ -49,7 +55,10 @@ final class SegmentFormat {
   static final int H_META_INDEX = 56;
   static final int H_META_BYTES = 64;
   static final int H_FOOTER = 72;
-  static final int HEADER_USED = 80;
+  static final int H_QUANT = 80;
+  static final int H_CODES = 88;
+  static final int HEADER_USED = 96;
+  static final int CODES_ALIGN = 64;
 
   private SegmentFormat() {}
 

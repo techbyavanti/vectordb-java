@@ -50,6 +50,8 @@ public class SegmentScanBench {
   private float[] out = new float[0];
   private Path dir = Path.of(".");
   private Segment segment;
+  private Segment int8Segment;
+  private float[] prepared = new float[0];
 
   @Setup(Level.Trial)
   public void setup() throws IOException {
@@ -76,11 +78,16 @@ public class SegmentScanBench {
     Path file = dir.resolve("seg_1.seg");
     SegmentWriter.write(file, 1, dim, rows, heap, ids, seqs, meta);
     segment = Segment.open(file, 1);
+    Path int8File = dir.resolve("seg_2.seg");
+    SegmentWriter.write(int8File, 2, dim, rows, heap, ids, seqs, meta, true);
+    int8Segment = Segment.open(int8File, 2);
+    prepared = int8Segment.prepareInt8(query);
   }
 
   @TearDown(Level.Trial)
   public void tearDown() throws IOException {
     segment.close();
+    int8Segment.close();
     try (var files = Files.list(dir)) {
       for (Path p : files.toList()) {
         Files.delete(p);
@@ -100,6 +107,13 @@ public class SegmentScanBench {
       }
       out[i] = d;
     }
+    return out;
+  }
+
+  /** The same dot products from the int8 codes of a mapped segment (ADR-0005). */
+  @Benchmark
+  public float[] mappedInt8() {
+    int8Segment.scoreRowsInt8(prepared, 0f, false, 0, rows, out);
     return out;
   }
 

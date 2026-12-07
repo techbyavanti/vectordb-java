@@ -34,7 +34,7 @@ public final class BaselineReport {
   private BaselineReport() {}
 
   public static void main(String[] args) throws Exception {
-    Map<String, String> opt = parse(args);
+    Map<String, String> opt = BenchCli.parse(args);
     Path data = Path.of(opt.getOrDefault("data", "data"));
     List<String> names = List.of(opt.getOrDefault("datasets", BenchData.SYNTHETIC).split(","));
     int limit = Integer.parseInt(opt.getOrDefault("limit", "0"));
@@ -128,16 +128,5 @@ public final class BaselineReport {
   static double pct(double[] sorted, double p) {
     int idx = (int) Math.ceil(p * sorted.length) - 1;
     return sorted[Math.max(0, Math.min(sorted.length - 1, idx))];
-  }
-
-  private static Map<String, String> parse(String[] args) {
-    Map<String, String> m = new LinkedHashMap<>();
-    for (int i = 0; i < args.length; i++) {
-      if (!args[i].startsWith("--") || i + 1 >= args.length) {
-        throw new IllegalArgumentException("expected --option value, got: " + args[i]);
-      }
-      m.put(args[i].substring(2), args[++i]);
-    }
-    return m;
   }
 }

@@ -39,6 +39,10 @@ public final class Segment implements Closeable {
   private final long idBytesOffset;
   private final long metaIndexOffset;
   private final long metaBytesOffset;
+  private final long quantOffset;
+  private final long codesOffset;
+  private final float[] lo;
+  private final float[] step;
 
   private Segment(long id, Arena arena, MemorySegment data) {
     this.id = id;
@@ -52,6 +56,15 @@ public final class Segment implements Closeable {
     this.idBytesOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_ID_BYTES);
     this.metaIndexOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_META_INDEX);
     this.metaBytesOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_META_BYTES);
+    this.quantOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_QUANT);
+    this.codesOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_CODES);
+    if (codesOffset != 0) {
+      this.lo = data.asSlice(quantOffset, 4L * dim).toArray(SegmentFormat.FLOAT);
+      this.step = data.asSlice(quantOffset + 4L * dim, 4L * dim).toArray(SegmentFormat.FLOAT);
+    } else {
+      this.lo = new float[0];
+      this.step = new float[0];
+    }
   }
 
   /**
@@ -174,6 +187,63 @@ public final class Segment implements Closeable {
       }
       if (l2) {
         float norm = data.get(SegmentFormat.FLOAT, normsOffset + 4L * (startRow + i));
+        out[i] = -(norm - 2f * d + queryNormSq);
+      } else {
+        out[i] = d;
+      }
+    }
+  }
+
+  /** True when the segment has int8 codes (ADR-0005). */
+  public boolean hasCodes() {
+    return codesOffset != 0;
+  }
+
+  /** Bytes of int8 codes that a scan reads: {@code rows * dim}, or 0 without codes. */
+  public long codeBytes() {
+    return hasCodes() ? (long) rows * dim : 0;
+  }
+
+  /**
+   * Prepares {@code query} for {@link #scoreRowsInt8}. Decoding is folded into the query: for
+   * {@code x_j = lo_j + code_j * step_j}, the dot product is {@code sum(q_j * lo_j) + sum((q_j *
+   * step_j) * code_j)}.
+   *
+   * @return {@code dim} weights {@code q_j * step_j}, then the constant {@code sum(q_j * lo_j)}
+   */
+  public float[] prepareInt8(float[] query) {
+    float[] prepared = new float[dim + 1];
+    float constant = 0f;
+    for (int j = 0; j < dim; j++) {
+      prepared[j] = query[j] * step[j];
+      constant += query[j] * lo[j];
+    }
+    prepared[dim] = constant;
+    return prepared;
+  }
+
+  /**
+   * Scores rows from their int8 codes, like {@link #scoreRows}: the scores of the decoded vectors.
+   * Reads {@code dim} bytes per row instead of {@code 4 * dim}.
+   *
+   * @param prepared the result of {@link #prepareInt8} for the query
+   */
+  public void scoreRowsInt8(
+      float[] prepared, float queryNormSq, boolean l2, int startRow, int count, float[] out) {
+    if (!hasCodes()) {
+      throw new IllegalStateException("segment " + id + " has no int8 codes");
+    }
+    long base = codesOffset + (long) startRow * dim;
+    long qnorms = quantOffset + 8L * dim;
+    float constant = prepared[dim];
+    for (int i = 0; i < count; i++) {
+      long off = base + (long) i * dim;
+      float d = constant;
+      for (int j = 0; j < dim; j++) {
+        d += prepared[j] * (data.get(ValueLayout.JAVA_BYTE, off + j) & 0xFF);
+      }
+      if (l2) {
+        float norm = data.get(SegmentFormat.FLOAT, qnorms + 4L * (startRow + i));
         out[i] = -(norm - 2f * d + queryNormSq);
       } else {
         out[i] = d;

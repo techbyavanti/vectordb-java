@@ -24,13 +24,29 @@ import java.util.stream.Stream;
  *       the file.
  * </ul>
  *
- * <p>Every other bad frame throws {@link WalCorruptedException}: a bad header followed by data, a
- * bad payload followed by more data, a length above 64 MiB, an operation count below 1, or a
- * sequence number that does not increase.
+ * <p>With {@link Recovery#TORN_TAIL}, every other bad frame throws {@link WalCorruptedException}: a
+ * bad header followed by data, a bad payload followed by more data, a length above 64 MiB, an
+ * operation count below 1, or a sequence number that does not increase. With {@link
+ * Recovery#POINT_IN_TIME}, replay stops before the first bad frame of any kind, and the rest of the
+ * file is dropped (RocksDB {@code kPointInTimeRecovery}).
  *
  * <p>This class is thread-safe. Do not replay a file while a {@link WalWriter} appends to it.
  */
 public final class WalReader {
+
+  /** What replay does with a bad frame that is not a torn last frame. */
+  public enum Recovery {
+    /**
+     * Throw. Use it when every frame was forced before it was acknowledged, so that a bad frame
+     * before the end means corrupt data.
+     */
+    TORN_TAIL,
+    /**
+     * Stop before it and drop the rest of the file. Use it for the tail that was written after the
+     * last {@code force}: a crash can leave any of those pages unwritten, in any order.
+     */
+    POINT_IN_TIME
+  }
 
   /** Receives each good frame, in file order. */
   @FunctionalInterface
@@ -52,7 +68,8 @@ public final class WalReader {
    * @param lastSequence highest sequence number visited, or {@code afterSequence} when no frame was
    *     visited
    * @param validBytes length of the good prefix of the file
-   * @param droppedBytes bytes of the torn last frame (0 when the file ends cleanly)
+   * @param droppedBytes bytes after the good prefix: the torn last frame, or with {@link
+   *     Recovery#POINT_IN_TIME} everything from the first bad frame (0 when the file ends cleanly)
    */
   public record Result(int frames, long lastSequence, long validBytes, long droppedBytes) {}
 
@@ -71,19 +88,34 @@ public final class WalReader {
     }
   }
 
+  /** Replays {@code file} with {@link Recovery#TORN_TAIL}. */
+  public static Result replay(
+      Path file, long afterSequence, boolean truncateTornTail, FrameVisitor visitor)
+      throws IOException {
+    return replay(file, afterSequence, truncateTornTail, Recovery.TORN_TAIL, visitor);
+  }
+
   /**
    * Replays {@code file} and calls {@code visitor} for each good frame.
    *
    * @param afterSequence every frame must start above this sequence number (use 0 for none)
-   * @param truncateTornTail when true and the last frame is torn, the file is truncated to its good
-   *     prefix and forced, so that a new writer never appends after a torn frame
-   * @throws WalCorruptedException if a bad frame is not a torn last frame
+   * @param truncateTornTail when true and bytes are dropped, the file is truncated to its good
+   *     prefix and forced, so that a new writer never appends after a bad frame
+   * @param recovery what to do with a bad frame that is not a torn last frame
+   * @throws WalCorruptedException with {@link Recovery#TORN_TAIL}, if a bad frame is not a torn
+   *     last frame
    */
   public static Result replay(
-      Path file, long afterSequence, boolean truncateTornTail, FrameVisitor visitor)
+      Path file,
+      long afterSequence,
+      boolean truncateTornTail,
+      Recovery recovery,
+      FrameVisitor visitor)
       throws IOException {
     Objects.requireNonNull(file, "file");
+    Objects.requireNonNull(recovery, "recovery");
     Objects.requireNonNull(visitor, "visitor");
+    boolean stopAtBadFrame = recovery == Recovery.POINT_IN_TIME;
     StandardOpenOption mode = truncateTornTail ? StandardOpenOption.WRITE : StandardOpenOption.READ;
     try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, mode)) {
       long size = channel.size();
@@ -102,23 +134,27 @@ public final class WalReader {
         int storedHeaderCrc = headerBuf.getInt(WalFormat.HEADER_CRC_OFFSET);
         if (magic != WalFormat.MAGIC
             || storedHeaderCrc != WalFormat.crc32c(header, 0, WalFormat.HEADER_CRC_OFFSET)) {
-          if (allZero(channel, pos, size)) {
-            break; // torn: zero-filled space after a crash
+          if (stopAtBadFrame || allZero(channel, pos, size)) {
+            break; // torn: zero-filled space after a crash, or point-in-time stop
           }
           throw new WalCorruptedException(file, pos, "bad header checksum or magic");
         }
         int length = headerBuf.getInt(4);
         long firstSequence = headerBuf.getLong(8);
         int count = headerBuf.getInt(16);
+        String bad = null;
         if (length < 0 || length > WalFormat.MAX_PAYLOAD_BYTES) {
-          throw new WalCorruptedException(file, pos, "payload length out of range: " + length);
+          bad = "payload length out of range: " + length;
+        } else if (count < 1) {
+          bad = "operation count below 1: " + count;
+        } else if (firstSequence <= last) {
+          bad = "sequence " + firstSequence + " does not increase past " + last;
         }
-        if (count < 1) {
-          throw new WalCorruptedException(file, pos, "operation count below 1: " + count);
-        }
-        if (firstSequence <= last) {
-          throw new WalCorruptedException(
-              file, pos, "sequence " + firstSequence + " does not increase past " + last);
+        if (bad != null) {
+          if (stopAtBadFrame) {
+            break;
+          }
+          throw new WalCorruptedException(file, pos, bad);
         }
         long frameEnd = pos + WalFormat.HEADER_BYTES + length + WalFormat.TRAILER_BYTES;
         if (frameEnd > size) {
@@ -129,8 +165,8 @@ public final class WalReader {
         ByteBuffer trailer = ByteBuffer.allocate(WalFormat.TRAILER_BYTES).order(WalFormat.ORDER);
         readFully(channel, trailer, pos + WalFormat.HEADER_BYTES + length);
         if (trailer.getInt(0) != WalFormat.crc32c(payload, 0, length)) {
-          if (frameEnd == size) {
-            break; // torn: last frame with a partly written payload
+          if (stopAtBadFrame || frameEnd == size) {
+            break; // torn: last frame with a partly written payload, or point-in-time stop
           }
           throw new WalCorruptedException(file, pos, "bad payload checksum");
         }

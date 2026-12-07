@@ -1,0 +1,69 @@
+{
+  "title" : "Write throughput with group commit",
+  "generated" : "2026-12-07T16:15:23.675147Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 4096,
+    "jvm_args" : [ "-Xmx4g", "--enable-native-access=ALL-UNNAMED" ]
+  },
+  "params" : {
+    "records per run" : 20000,
+    "dim" : 128,
+    "metric" : "DOT",
+    "memtable limit" : 10000,
+    "sync interval (INTERVAL)" : "200 ms"
+  },
+  "results" : [ {
+    "durability" : "REQUEST",
+    "batch size" : 1,
+    "records/s" : 257.5212723765755,
+    "batches/s" : 257.5212723765755,
+    "batch p50 ms" : 3.966625,
+    "batch p99 ms" : 5.331291,
+    "total s" : 77.663487041
+  }, {
+    "durability" : "REQUEST",
+    "batch size" : 100,
+    "records/s" : 17973.782547479255,
+    "batches/s" : 179.73782547479254,
+    "batch p50 ms" : 4.912333,
+    "batch p99 ms" : 14.760125,
+    "total s" : 1.112731833
+  }, {
+    "durability" : "REQUEST",
+    "batch size" : 1000,
+    "records/s" : 72393.62577455162,
+    "batches/s" : 72.39362577455161,
+    "batch p50 ms" : 8.672625,
+    "batch p99 ms" : 48.132041,
+    "total s" : 0.276267417
+  }, {
+    "durability" : "INTERVAL",
+    "batch size" : 1,
+    "records/s" : 82046.52756019779,
+    "batches/s" : 82046.52756019779,
+    "batch p50 ms" : 0.0015,
+    "batch p99 ms" : 0.005166,
+    "total s" : 0.243764125
+  }, {
+    "durability" : "INTERVAL",
+    "batch size" : 100,
+    "records/s" : 95594.60256240472,
+    "batches/s" : 955.9460256240473,
+    "batch p50 ms" : 0.038166,
+    "batch p99 ms" : 1.087292,
+    "total s" : 0.209216833
+  }, {
+    "durability" : "INTERVAL",
+    "batch size" : 1000,
+    "records/s" : 95431.93203406512,
+    "batches/s" : 95.43193203406511,
+    "batch p50 ms" : 0.343083,
+    "batch p99 ms" : 87.805166,
+    "total s" : 0.209573458
+  } ],
+  "notes" : [ "Each run writes all records to a new DurableCollection, then closes it. Flushes and compactions that the writes start are included.", "records/s = records / time from open to the end of close; close drains the last INTERVAL writes, so every record is durable at the end of the time.", "batch p50/p99 = time of one upsert call. REQUEST: append, force, records table, memtable. INTERVAL: append only, except when a flush is due.", "One writer thread. On macOS, FileChannel.force and the SQLite commit points use F_FULLFSYNC (JDK-8080589; PRAGMA fullfsync=ON), which flushes the drive cache. One force cost 3.8 ms on this machine." ]
+}

@@ -5,7 +5,9 @@ A general-purpose vector database in Java 25 (LTS). The core code uses only JDK 
 Status: Phase 0 (foundations) is done. Phase 1 (storage) is in progress: `DurableCollection` stores
 a collection in a directory and recovers after a crash (write-ahead log, SQLite records table and
 manifest, memory-mapped segments, tombstones). Compaction merges small segments and drops deleted
-rows. Searches run during writes, flushes, and compactions. Next is int8 quantization. See `docs/plan.md`.
+rows. Searches run during writes, flushes, and compactions. Int8 storage cuts scan data by 4 with float32
+rerank. Durability is per request (default) or per interval (background sync every 200 ms). Next are
+the cold-read test and the Phase 1 benchmark report. See `docs/plan.md`.
 
 ## Modules
 
@@ -26,7 +28,7 @@ rows. Searches run during writes, flushes, and compactions. Next is int8 quantiz
 ```bash
 mvn -B verify          # compile, Error Prone, NullAway, tests, ArchUnit, format check, coverage
 mvn spotless:apply     # format the code (Google Java Style)
-./scripts/test.sh      # JDK-only core checks; ends with passed=35 failed=0
+./scripts/test.sh      # JDK-only core checks; ends with passed=37 failed=0
 ```
 
 ## Datasets and benchmarks
@@ -42,8 +44,16 @@ java -Xmx10g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.Baselin
 # JMH latency distribution
 java -jar vectordb-bench/target/benchmarks.jar ExactSearchBench -p dataset=sift-128-euclidean -p limit=100000
 
-# JMH: scan of a memory-mapped segment compared with a heap array
+# JMH: scan of a memory-mapped segment (float32 and int8) compared with a heap array
 java -jar vectordb-bench/target/benchmarks.jar SegmentScanBench
+
+# Int8 against float32: recall with and without rerank, latency -> benchmarks/reports/
+java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+    dev.vectordb.bench.QuantizationReport --datasets sift-128-euclidean,glove-100-angular --limit 200000
+
+# Write throughput: batch sizes 1, 100, 1,000; durability per request and per interval
+java -Xmx4g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+    dev.vectordb.bench.WriteThroughputReport --records 20000 --dim 128
 
 # Check the Java metrics against pytrec_eval on BEIR SciFact
 .venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact

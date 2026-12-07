@@ -42,6 +42,24 @@ public final class SegmentWriter {
       long[] seqs,
       byte[][] metadata)
       throws IOException {
+    write(file, segmentId, dim, rows, vectors, ids, seqs, metadata, false);
+  }
+
+  /**
+   * Writes a segment, with int8 codes when {@code int8} is true ({@link Int8Quantizer}). The
+   * float32 vectors are always written, for rerank.
+   */
+  public static void write(
+      Path file,
+      long segmentId,
+      int dim,
+      int rows,
+      float[] vectors,
+      String[] ids,
+      long[] seqs,
+      byte[][] metadata,
+      boolean int8)
+      throws IOException {
     Objects.requireNonNull(file, "file");
     if (dim < 1 || rows < 0) {
       throw new IllegalArgumentException("dim must be >= 1 and rows >= 0");
@@ -67,7 +85,17 @@ public final class SegmentWriter {
     long idBytesOffset = idIndexOffset + 4L * (rows + 1);
     long metaIndexOffset = SegmentFormat.align(idBytesOffset + idTotal, 8);
     long metaBytesOffset = metaIndexOffset + 8L * (rows + 1);
+    long quantOffset = 0;
+    long codesOffset = 0;
     long footerOffset = metaBytesOffset + metaTotal;
+    Int8Quantizer.Params quant = null;
+    if (int8) {
+      quant = Int8Quantizer.train(vectors, rows, dim);
+      quantOffset = SegmentFormat.align(footerOffset, 8);
+      codesOffset =
+          SegmentFormat.align(quantOffset + 4L * (2L * dim + rows), SegmentFormat.CODES_ALIGN);
+      footerOffset = codesOffset + (long) rows * dim;
+    }
     if (idTotal > Integer.MAX_VALUE) {
       throw new IllegalArgumentException("record IDs exceed 2 GiB in one segment");
     }
@@ -88,6 +116,8 @@ public final class SegmentWriter {
       header.putLong(SegmentFormat.H_META_INDEX, metaIndexOffset);
       header.putLong(SegmentFormat.H_META_BYTES, metaBytesOffset);
       header.putLong(SegmentFormat.H_FOOTER, footerOffset);
+      header.putLong(SegmentFormat.H_QUANT, quantOffset);
+      header.putLong(SegmentFormat.H_CODES, codesOffset);
       out.put(header.array());
 
       long n = (long) rows * dim;
@@ -126,6 +156,9 @@ public final class SegmentWriter {
       for (int r = 0; r < rows; r++) {
         out.put(metadata[r]);
       }
+      if (quant != null) {
+        writeInt8(out, quant, vectors, rows, dim, quantOffset, codesOffset);
+      }
       if (out.position() != footerOffset) {
         throw new IllegalStateException("layout error: " + out.position() + " != " + footerOffset);
       }
@@ -134,6 +167,39 @@ public final class SegmentWriter {
       out.putChecksum();
       out.flush();
       ch.force(true);
+    }
+  }
+
+  private static void writeInt8(
+      Out out,
+      Int8Quantizer.Params quant,
+      float[] vectors,
+      int rows,
+      int dim,
+      long quantOffset,
+      long codesOffset)
+      throws IOException {
+    out.padTo(quantOffset);
+    for (int j = 0; j < dim; j++) {
+      out.putFloat(quant.lo()[j]);
+    }
+    for (int j = 0; j < dim; j++) {
+      out.putFloat(quant.step()[j]);
+    }
+    for (int r = 0; r < rows; r++) {
+      double s = 0;
+      for (int j = 0; j < dim; j++) {
+        int code = Int8Quantizer.encode(vectors[r * dim + j], quant, j);
+        double x = Int8Quantizer.decode(code, quant, j);
+        s += x * x;
+      }
+      out.putFloat((float) s); // squared norm of the decoded vector, for L2
+    }
+    out.padTo(codesOffset);
+    for (int r = 0; r < rows; r++) {
+      for (int j = 0; j < dim; j++) {
+        out.putByte((byte) Int8Quantizer.encode(vectors[r * dim + j], quant, j));
+      }
     }
   }
 
@@ -168,6 +234,12 @@ public final class SegmentWriter {
       ensure(4);
       buf.putInt(v);
       position += 4;
+    }
+
+    void putByte(byte v) throws IOException {
+      ensure(1);
+      buf.put(v);
+      position++;
     }
 
     void putLong(long v) throws IOException {

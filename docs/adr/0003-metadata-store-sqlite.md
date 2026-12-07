@@ -1,7 +1,7 @@
 # ADR-0003: Metadata store is SQLite (through JDBC)
 
 Status: Accepted
-Date: 2026-12-06
+Date: 2026-12-07
 
 ## Context
 
@@ -21,8 +21,12 @@ What this project takes from it: numbered schema migrations, sequence numbers as
 ## Decision
 
 1. **Driver:** `org.xerial:sqlite-jdbc`. The core code imports only `java.sql`; the driver is loaded through JDBC. A test checks that the driver has FTS5 with `bm25()` and the JSON functions.
-2. **One database file per collection:** `collection.db`. It holds the collection settings (dimension and metric; an open with other values is refused), the records table, the manifest tables `manifest` and `segments` (ADR-0001 decision 7), and, from Phase 2, the FTS5 index (ADR-0006).
-3. **Settings:** `journal_mode=WAL` and `synchronous=FULL`, so that a committed transaction survives a power loss.
+2. **One database file per collection:** `collection.db`. It holds the collection settings (dimension, metric, and storage are fixed, and an open with other values is refused; `wal_durability` records the durability of the last open, for recovery), the records table, the manifest tables `manifest` and `segments` (ADR-0001 decision 7), and, from Phase 2, the FTS5 index (ADR-0006).
+3. **Sync rule:** `journal_mode=WAL` and `fullfsync=ON`. On macOS, a plain `fsync` does not flush the drive cache; `fullfsync` makes SQLite use `F_FULLFSYNC`, as `FileChannel.force` already does (ADR-0001). It has no effect on Linux.
+   - Commit points use `synchronous=FULL`: the schema migration, the settings, and the manifest transaction (ADR-0001 decision 7). Such a commit survives a power loss, and so does every earlier transaction, because the sync covers the whole SQLite WAL.
+   - Records-table batches use `synchronous=NORMAL`: no sync of their own. A power loss can roll back the last ones, and the WAL replay at open writes them again (decision 6). The next commit point makes them durable, before the old WAL files are deleted.
+   - SQLite refuses to change `synchronous` inside a transaction, so a commit point sets it with auto-commit on, before its transaction starts, and sets `NORMAL` again after the commit or the rollback.
+   - Measured on an Apple M5: a commit point costs 4.0 ms, a records-table batch 0.13 ms. With `synchronous=FULL` and `fullfsync` off, a commit cost about 0.02 ms more than `NORMAL`, so the drive cache was not flushed.
 4. **Schema version:** `PRAGMA user_version`. Code applies numbered migrations in one transaction at open. A database with a newer version than the code supports does not open.
 5. **Records table** (schema version 1):
 
@@ -38,8 +42,8 @@ What this project takes from it: numbered schema migrations, sequence numbers as
 
    The newest version is in a segment when `seg_seq = seq`. When `seg_seq < seq`, the segment row is a pending tombstone (ADR-0001 decision 2). Partial indexes find records by location, the pending tombstones (`WHERE seg_seq < seq`), and the deleted rows to remove at flush.
 6. **Write rules:**
-   - The records table is never ahead of the durable WAL. A batch is written to the records table only after the `force` of its WAL frame. In "per interval" durability mode, the batches that wait for the next WAL `force` are written together after it, in one transaction.
-   - One transaction per batch: the batch is all or nothing.
+   - The records table is never ahead of the durable WAL. A batch is written to the records table only after the `force` of its WAL frame.
+   - One transaction per drain (ADR-0001 decision 1): with durability "per request", one batch; with "per interval", all batches since the last drain. The transaction is all or nothing.
    - An upsert or a delete changes a row only when its sequence number is higher than the stored one. Neither changes the flushed location. A full, in-order replay of the WAL therefore gives the same table, however much of it was already applied.
    - A flush or a compaction writes the record locations in the manifest transaction. A location applies only when the stored flushed version is not newer. The same transaction removes the deleted rows at or below the new flushed sequence number.
 7. **Metadata filters:** in Phase 1, search evaluates filters in Java on decoded metadata. Phase 2 measures SQL filters (a Chroma-style typed key-value table, or JSON expression indexes) and decides.
@@ -47,7 +51,7 @@ What this project takes from it: numbered schema migrations, sequence numbers as
 
 ## Consequences
 
-- Each write batch causes one SQLite transaction. This cost is measured in Phase 1 with the WAL group-commit benchmark.
+- Each drain causes one SQLite transaction without a sync (0.13 ms measured). A write with durability "per request" therefore costs one full sync, the WAL `force`, not two.
 - The metadata column is not readable by SQL. SQL filters need a separate index (decision 7).
 - SQLite allows one writer at a time. Writes are serialized per collection. This is acceptable for version 1.
 - Vectors stay out of SQLite (ADR-0001). The location links each record to its vector.
@@ -55,6 +59,8 @@ What this project takes from it: numbered schema migrations, sequence numbers as
 ## Alternatives considered
 
 - **Metadata as JSON text.** Readable by SQL, but JSON has one number type, so `Integer` and `Long`, or `Float` and `Double`, come back as a different type after recovery, and `Filters.equal` then gives a different result. Rejected for the stored copy. JSON indexes remain an option for Phase 2 filters.
+- **`synchronous=FULL` for every transaction.** Simple, but with `fullfsync=ON` each "per request" write would cost two full syncs (WAL and SQLite), about 8 ms. Records-table batches can be written again from the WAL, so their sync adds nothing. Rejected.
+- **`synchronous=FULL` with `fullfsync` off (the SQLite default).** On macOS, a manifest commit could then be lost in a power loss after the old WAL files are deleted. Rejected.
 - **Write SQLite before the WAL force.** In "per interval" mode, the records table could then hold a write that the WAL lost in a crash. Rejected (decision 6).
 - **Clear the location on upsert and remove the row on delete.** Simpler rows, but after a crash, recovery cannot find the segment row that holds the old version, and the old version comes back. Rejected (decision 5).
 - **Write SQLite only at flush, keyed by row.** No database write per upsert, but the memtable then needs its own keyword index, and the two indexes have different statistics (ADR-0006). Rejected.

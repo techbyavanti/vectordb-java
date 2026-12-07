@@ -168,6 +168,41 @@ class WalTest {
   }
 
   /**
+   * Point-in-time recovery: after a crash in "per interval" mode, any page after the last force can
+   * be lost. Replay keeps exactly the frames before the first bad one, drops the rest of the file,
+   * and never throws.
+   */
+  @Test
+  void pointInTimeKeepsTheFramesBeforeAnyBadByte() throws IOException {
+    int n = 4;
+    long[] ends = new long[n];
+    Path file = writeFrames(n, ends);
+    byte[] full = Files.readAllBytes(file);
+    Path bad = dir.resolve("bad.log");
+    for (int i = 0; i < full.length; i++) {
+      byte[] copy = full.clone();
+      copy[i] ^= 0x5A;
+      Files.write(bad, copy);
+      int frame = 0;
+      while (i >= ends[frame]) {
+        frame++;
+      }
+      List<Frame> seen = new ArrayList<>();
+      WalReader.Result r =
+          WalReader.replay(
+              bad,
+              0,
+              true,
+              WalReader.Recovery.POINT_IN_TIME,
+              (seq, c, p) -> seen.add(new Frame(seq, c, new String(p, StandardCharsets.UTF_8))));
+      assertPrefix(seen, frame);
+      long goodEnd = frame == 0 ? 0 : ends[frame - 1];
+      assertEquals(goodEnd, Files.size(bad), "byte " + i + ": file truncated before the bad frame");
+      assertEquals(full.length - goodEnd, r.droppedBytes());
+    }
+  }
+
+  /**
    * A corrupt length in a middle frame must not look like a torn tail. This is the case that the
    * header checksum exists for.
    */

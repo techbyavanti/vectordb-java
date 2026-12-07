@@ -1,5 +1,6 @@
 package dev.vectordb.bench;
 
+import dev.vectordb.DurableCollection;
 import dev.vectordb.Metric;
 import dev.vectordb.VectorCollection;
 import dev.vectordb.VectorRecord;
@@ -91,6 +92,32 @@ public final class BenchData {
       case DOT -> -dot;
       case COSINE -> (bn == 0 || qn == 0) ? 0 : -dot / Math.sqrt(bn * qn);
     };
+  }
+
+  /**
+   * Writes every base row of {@code ds} to a new {@link DurableCollection} in {@code dir}, in
+   * batches of 1,000, flushes, and closes it. Record IDs are row numbers as strings.
+   *
+   * @return seconds from open to the end of close
+   */
+  public static double writeDurable(AnnDataset ds, Path dir, DurableCollection.Options options)
+      throws IOException {
+    FloatMatrix m = ds.base();
+    long t0 = System.nanoTime();
+    try (DurableCollection c =
+        DurableCollection.open(dir, m.dim(), Metric.parse(ds.metric()), options)) {
+      List<VectorRecord> batch = new ArrayList<>(1000);
+      for (int i = 0; i < m.rows(); i++) {
+        batch.add(new VectorRecord(Integer.toString(i), m.row(i)));
+        if (batch.size() == 1000) {
+          c.upsert(batch);
+          batch.clear();
+        }
+      }
+      c.upsert(batch);
+      c.flush();
+    }
+    return (System.nanoTime() - t0) / 1e9;
   }
 
   /**

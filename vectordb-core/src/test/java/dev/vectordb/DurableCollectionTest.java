@@ -12,6 +12,7 @@ import dev.vectordb.storage.Manifest.SegmentEntry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -101,6 +102,69 @@ class DurableCollectionTest {
       assertSameResults(expected, c, rnd);
       c.flush();
       assertSameResults(expected, c, rnd);
+    }
+  }
+
+  /**
+   * Plan acceptance: results match brute force on 100,000 vectors (float32), with the default
+   * options (10 flushes and the compactions they start), "per interval" durability, updates and
+   * deletes of flushed IDs, and a reopen. Scores must match at every rank, so two IDs may change
+   * places only when their scores are equal to within float rounding.
+   */
+  @Test
+  void matchesBruteForceOn100kVectors() throws IOException {
+    Random rnd = new Random(100_000);
+    VectorCollection expected = new VectorCollection(DIM, Metric.L2);
+    Options options =
+        Options.defaults()
+            .withDurability(DurableCollection.Durability.INTERVAL, Options.DEFAULT_SYNC_INTERVAL);
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
+      for (int start = 0; start < 100_000; start += 1000) {
+        List<VectorRecord> recs = new ArrayList<>(1000);
+        for (int i = start; i < start + 1000; i++) {
+          recs.add(rec("id-" + i, randomVector(rnd), i % 3));
+        }
+        expected.upsert(recs);
+        c.upsert(recs);
+      }
+      List<VectorRecord> updates = new ArrayList<>();
+      List<String> deletes = new ArrayList<>();
+      for (int i = 0; i < 5000; i++) {
+        updates.add(rec("id-" + rnd.nextInt(100_000), randomVector(rnd), 1));
+        deletes.add("id-" + rnd.nextInt(100_000));
+      }
+      expected.upsert(updates);
+      c.upsert(updates);
+      assertEquals(expected.delete(deletes), c.delete(deletes));
+      assertTrue(c.manifest().segments().size() > 1, "flushed to segments");
+      assertSameTopK(expected, c, rnd);
+    }
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
+      assertSameTopK(expected, c, rnd);
+    }
+  }
+
+  private static void assertSameTopK(
+      VectorCollection expected, DurableCollection actual, Random rnd) throws IOException {
+    assertEquals(expected.size(), actual.size());
+    for (int i = 0; i < 20; i++) {
+      float[] q = randomVector(rnd);
+      for (boolean filtered : new boolean[] {false, true}) {
+        java.util.function.Predicate<Map<String, Object>> f =
+            filtered ? m -> Integer.valueOf(1).equals(m.get("group")) : null;
+        List<Hit> want = expected.search(q, 10, f);
+        List<Hit> got = actual.search(q, 10, f);
+        assertEquals(want.size(), got.size());
+        for (int h = 0; h < want.size(); h++) {
+          float score = want.get(h).score();
+          assertEquals(score, got.get(h).score(), 1e-4 * Math.max(1, Math.abs(score)));
+        }
+        // Equal scores at every rank prove the order up to ties; also no stale or deleted record.
+        assertEquals(got.size(), Set.copyOf(ids(got)).size(), "no duplicate ID");
+        for (Hit hit : got) {
+          assertTrue(expected.get(hit.id()).isPresent(), "live record: " + hit.id());
+        }
+      }
     }
   }
 
@@ -330,6 +394,91 @@ class DurableCollectionTest {
     return all;
   }
 
+  /** Plan item 13: text is stored with the record and survives flush, reopen, and compaction. */
+  @Test
+  void textSurvivesFlushReopenAndCompaction() throws IOException {
+    Options options = new Options(10, 2);
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, options)) {
+      c.upsert(List.of(new VectorRecord("a", unit(0), Map.of(), "a café in Zürich")));
+      assertEquals("a café in Zürich", c.get("a").orElseThrow().text(), "in the memtable");
+      c.flush();
+      assertEquals("a café in Zürich", c.get("a").orElseThrow().text(), "in a segment");
+      c.upsert(List.of(new VectorRecord("b", unit(1), Map.of())));
+      c.flush(); // two segments: they merge
+      assertEquals(1, c.manifest().segments().size());
+      assertEquals(null, c.get("b").orElseThrow().text());
+    }
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, options)) {
+      assertEquals("a café in Zürich", c.get("a").orElseThrow().text(), "after reopen");
+      c.upsert(List.of(new VectorRecord("a", unit(0), Map.of(), null)));
+    }
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, options)) {
+      assertEquals(null, c.get("a").orElseThrow().text(), "an update without text clears it");
+    }
+  }
+
+  /** Dimension j has scale 10^(j % 5 - 2): ranges from 0.01 to 100. */
+  private static float[] mixedRangeVector(Random rnd) {
+    float[] v = new float[DIM];
+    for (int j = 0; j < DIM; j++) {
+      v[j] = (float) (rnd.nextGaussian() * Math.pow(10, j % 5 - 2));
+    }
+    return v;
+  }
+
+  /**
+   * Plan acceptance (ADR-0005): with int8 storage and rerank, recall@10 is within 1 point of
+   * float32 exact, on data whose dimensions have different ranges.
+   */
+  @ParameterizedTest
+  @EnumSource(Metric.class)
+  void int8WithRerankKeepsRecallOnMixedRanges(Metric metric) throws IOException {
+    Random rnd = new Random(21);
+    VectorCollection exact = new VectorCollection(DIM, metric);
+    Options int8 = new Options(1000, 8).withStorage(DurableCollection.Storage.INT8, 4);
+    try (DurableCollection c = DurableCollection.open(dir, DIM, metric, int8)) {
+      for (int b = 0; b < 5; b++) {
+        List<VectorRecord> recs = new ArrayList<>();
+        for (int i = 0; i < 1000; i++) {
+          recs.add(rec("id-" + b + "-" + i, mixedRangeVector(rnd), i % 2));
+        }
+        c.upsert(recs); // five flushes of 1,000 rows, each with int8 codes
+        exact.upsert(recs);
+      }
+    }
+    double withRerank = recallAt10(dir, metric, int8, exact, new Random(5));
+    double without =
+        recallAt10(
+            dir, metric, int8.withStorage(DurableCollection.Storage.INT8, 0), exact, new Random(5));
+    assertTrue(withRerank >= 0.99, metric + " recall@10 with rerank: " + withRerank);
+    assertTrue(without <= withRerank, metric + " recall@10 without rerank: " + without);
+  }
+
+  private static double recallAt10(
+      Path dir, Metric metric, Options options, VectorCollection exact, Random rnd)
+      throws IOException {
+    double sum = 0;
+    int queries = 100;
+    try (DurableCollection c = DurableCollection.open(dir, DIM, metric, options)) {
+      assertTrue(c.manifest().segments().stream().allMatch(e -> e.rows() > 0));
+      for (int i = 0; i < queries; i++) {
+        float[] q = mixedRangeVector(rnd);
+        Set<String> want = new java.util.HashSet<>(ids(exact.search(q, 10, null)));
+        long found = c.search(q, 10, null).stream().filter(h -> want.contains(h.id())).count();
+        sum += found / 10.0;
+      }
+    }
+    return sum / queries;
+  }
+
+  @Test
+  void storageCannotChangeAfterCreate() throws IOException {
+    DurableCollection.open(dir, DIM, Metric.DOT).close();
+    Options int8 = Options.defaults().withStorage(DurableCollection.Storage.INT8, 4);
+    assertThrows(
+        IllegalArgumentException.class, () -> DurableCollection.open(dir, DIM, Metric.DOT, int8));
+  }
+
   @Test
   void anotherDimensionOrMetricIsRefused() throws IOException {
     DurableCollection.open(dir, DIM, Metric.DOT).close();
@@ -421,6 +570,88 @@ class DurableCollectionTest {
             "no file left over from the crash: " + f);
       }
       assertEquals(1, files.stream().filter(f -> f.startsWith("wal_")).count());
+    }
+  }
+
+  /**
+   * "Per interval": a write returns before the force. {@code get} and {@code size} drain first;
+   * search sees the write after a drain. A long interval keeps the background thread out of the
+   * first part; a short one shows that it drains with no call.
+   */
+  @Test
+  void intervalWritesAreReadableAfterADrain() throws Exception {
+    Options hourly =
+        new Options(1000)
+            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, hourly)) {
+      c.upsert(List.of(rec("a", unit(0), 1)));
+      assertTrue(c.search(unit(0), 1, null).isEmpty(), "not visible to search before a drain");
+      assertTrue(c.get("a").isPresent(), "get drains first");
+      assertEquals(List.of("a"), ids(c.search(unit(0), 1, null)));
+    }
+    Options fast =
+        new Options(1000)
+            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofMillis(5));
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, fast)) {
+      c.upsert(List.of(rec("b", unit(1), 1)));
+      long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      while (!ids(c.search(unit(1), 1, null)).equals(List.of("b"))
+          && System.nanoTime() < deadline) {
+        Thread.sleep(5);
+      }
+      assertEquals(List.of("b"), ids(c.search(unit(1), 1, null)), "the background drain ran");
+    }
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(1000))) {
+      assertEquals(2, c.size(), "close drained the last writes");
+    }
+  }
+
+  /**
+   * A crash in "per interval" mode can lose any page written after the last force. The directory is
+   * copied while the collection is open, so the copy holds writes that were never forced, and one
+   * byte in the middle of its WAL is changed. Recovery keeps exactly the writes before the bad
+   * frame, and the collection is usable after it.
+   */
+  @Test
+  void intervalCrashKeepsTheWritesBeforeTheFirstLostFrame() throws IOException {
+    Options hourly =
+        new Options(1000)
+            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    Path crashed = dir.resolve("crashed");
+    Path live = dir.resolve("live");
+    int writes = 20;
+    try (DurableCollection c = DurableCollection.open(live, DIM, Metric.DOT, hourly)) {
+      for (int i = 0; i < writes; i++) {
+        c.upsert(List.of(rec(String.format("id-%02d", i), unit(i % DIM), 1)));
+      }
+      Files.createDirectories(crashed);
+      try (Stream<Path> files = Files.list(live)) {
+        for (Path f : files.toList()) {
+          Files.copy(f, crashed.resolve(f.getFileName()));
+        }
+      }
+    }
+    Path wal;
+    try (Stream<Path> files = Files.list(crashed)) {
+      wal = files.filter(f -> f.getFileName().toString().startsWith("wal_")).findFirst().get();
+    }
+    byte[] bytes = Files.readAllBytes(wal);
+    assertEquals(0, bytes.length % writes, "equal frames");
+    int frame = bytes.length / writes;
+    int lostFrame = 7;
+    bytes[lostFrame * frame + frame / 2] ^= 0x5A;
+    Files.write(wal, bytes);
+
+    try (DurableCollection c = DurableCollection.open(crashed, DIM, Metric.DOT, hourly)) {
+      assertEquals(lostFrame, c.size());
+      for (int i = 0; i < writes; i++) {
+        assertEquals(i < lostFrame, c.get(String.format("id-%02d", i)).isPresent(), "id-" + i);
+      }
+      c.upsert(List.of(rec("after", unit(0), 1)));
+    }
+    try (DurableCollection c =
+        DurableCollection.open(crashed, DIM, Metric.DOT, new Options(1000))) {
+      assertEquals(lostFrame + 1, c.size(), "the truncated WAL replays without an error");
     }
   }
 

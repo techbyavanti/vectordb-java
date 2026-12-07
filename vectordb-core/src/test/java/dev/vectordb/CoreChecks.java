@@ -37,6 +37,7 @@ public final class CoreChecks {
     m.put("invalidInputRejected", CoreChecks::invalidInputRejected);
     m.put("batchIsAllOrNothing", CoreChecks::batchIsAllOrNothing);
     m.put("storedCosineVectorsAreUnitLength", CoreChecks::storedCosineVectorsAreUnitLength);
+    m.put("textIsStoredAndReplaced", CoreChecks::textIsStoredAndReplaced);
     return m;
   }
 
@@ -111,6 +112,14 @@ public final class CoreChecks {
     check(
         ids(col.search(new float[] {0, 1}, 5, null)).equals(List.of("a")),
         "search sees new vector");
+  }
+
+  static void textIsStoredAndReplaced() {
+    VectorCollection col = new VectorCollection(2, Metric.DOT);
+    col.upsert(List.of(new VectorRecord("a", new float[] {1, 0}, Map.of(), "first")));
+    check("first".equals(col.get("a").orElseThrow().text()), "get returns the text");
+    col.upsert(List.of(new VectorRecord("a", new float[] {1, 0})));
+    check(col.get("a").orElseThrow().text() == null, "an upsert without text clears it");
   }
 
   static void deleteRemovesFromSearchAndGet() {

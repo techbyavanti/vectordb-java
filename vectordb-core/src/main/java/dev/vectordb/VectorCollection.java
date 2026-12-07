@@ -38,6 +38,7 @@ public final class VectorCollection {
   private boolean[] alive = new boolean[0];
   private final List<String> ids = new ArrayList<>();
   private final List<Map<String, Object>> metas = new ArrayList<>();
+  private final List<@Nullable String> texts = new ArrayList<>();
   private final Map<String, Integer> rowOf = new HashMap<>();
 
   private int rows; // rows in use, including dead rows
@@ -88,6 +89,7 @@ public final class VectorCollection {
       alive[row] = false;
       ids.set(row, null);
       metas.set(row, null);
+      texts.set(row, null);
       removed++;
     }
     count -= removed;
@@ -101,7 +103,7 @@ public final class VectorCollection {
       return Optional.empty();
     }
     float[] v = Arrays.copyOfRange(data, row * dim, row * dim + dim);
-    return Optional.of(new VectorRecord(id, v, metas.get(row)));
+    return Optional.of(new VectorRecord(id, v, metas.get(row), texts.get(row)));
   }
 
   /**
@@ -193,6 +195,7 @@ public final class VectorCollection {
     sqNorms[row] = VectorMath.dot(v, v);
     alive[row] = true;
     metas.set(row, r.metadata());
+    texts.set(row, r.text());
   }
 
   private int appendRow(String id) {
@@ -202,6 +205,7 @@ public final class VectorCollection {
     int row = rows++;
     ids.add(id);
     metas.add(null);
+    texts.add(null);
     return row;
   }
 

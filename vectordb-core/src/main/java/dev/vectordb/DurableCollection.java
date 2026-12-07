@@ -8,6 +8,7 @@ import dev.vectordb.storage.MetadataCodec;
 import dev.vectordb.storage.RecordStore;
 import dev.vectordb.storage.Segment;
 import dev.vectordb.storage.SegmentWriter;
+import dev.vectordb.storage.WalBatch;
 import dev.vectordb.storage.WalBatchCodec;
 import dev.vectordb.storage.WalOperation;
 import dev.vectordb.storage.WalReader;
@@ -16,6 +17,7 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collection;
@@ -30,6 +32,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -41,11 +46,14 @@ import org.jspecify.annotations.Nullable;
 /**
  * A collection stored in a directory, which survives a crash or a power loss (ADR-0001).
  *
- * <p>Write path: a batch is encoded, appended to the write-ahead log (WAL), and forced to disk (one
- * {@code force} per batch). Only then is it written to the records table and the memtable, and
- * acknowledged. When the memtable holds {@link Options#memtableLimit} IDs, it flushes to an
- * immutable segment, and the manifest transaction commits the flush. Compaction runs after each
- * flush, when {@link CompactionPolicy} selects segments.
+ * <p>Write path: a batch is encoded and appended to the write-ahead log (WAL). A drain forces the
+ * WAL (one {@code force} for all batches since the last drain), then writes those batches to the
+ * records table in one transaction and to the memtable. With {@link Durability#REQUEST}, each write
+ * drains before it returns. With {@link Durability#INTERVAL}, a background thread drains at a fixed
+ * interval, and a write returns after the append. A read of the records table, a flush, a
+ * compaction, and a close drain first. When the memtable holds {@link Options#memtableLimit} IDs,
+ * it flushes to an immutable segment, and the manifest transaction commits the flush. Compaction
+ * runs after each flush, when {@link CompactionPolicy} selects segments.
  *
  * <p>Updates across segments: the newest sequence number of an ID wins. An upsert or a delete of an
  * ID whose older version is in a segment adds a pending tombstone for that segment row. Search
@@ -85,8 +93,28 @@ public final class DurableCollection implements Closeable {
    *     the compaction tiers
    * @param segmentsPerTier segments of one size tier that start a compaction, and segments per
    *     merge ({@link CompactionPolicy})
+   * @param storage vector storage of the segments; fixed when the collection is created
+   * @param oversample with {@link Storage#INT8}: the int8 scan keeps {@code k * oversample}
+   *     candidates, which are then reranked with float32. 0 turns rerank off (int8 scores only).
+   * @param durability when a write is forced to disk
+   * @param syncInterval with {@link Durability#INTERVAL}: the time between two background drains
    */
-  public record Options(int memtableLimit, int segmentsPerTier) {
+  public record Options(
+      int memtableLimit,
+      int segmentsPerTier,
+      Storage storage,
+      int oversample,
+      Durability durability,
+      Duration syncInterval) {
+    /** Default rerank oversample factor (ADR-0005; set by the Phase 1 measurement). */
+    public static final int DEFAULT_OVERSAMPLE = 4;
+
+    /** Default sync interval of {@link Durability#INTERVAL} (ADR-0001). */
+    public static final Duration DEFAULT_SYNC_INTERVAL = Duration.ofMillis(200);
+
+    /** The shortest sync interval allowed. */
+    public static final Duration MIN_SYNC_INTERVAL = Duration.ofMillis(1);
+
     public Options {
       if (memtableLimit < 1) {
         throw new IllegalArgumentException("memtableLimit must be at least 1");
@@ -94,17 +122,72 @@ public final class DurableCollection implements Closeable {
       if (segmentsPerTier < 2) {
         throw new IllegalArgumentException("segmentsPerTier must be at least 2");
       }
+      Objects.requireNonNull(storage, "storage");
+      if (oversample < 0) {
+        throw new IllegalArgumentException("oversample must be at least 0");
+      }
+      Objects.requireNonNull(durability, "durability");
+      if (syncInterval.compareTo(MIN_SYNC_INTERVAL) < 0) {
+        throw new IllegalArgumentException("syncInterval must be at least 1 ms: " + syncInterval);
+      }
     }
 
-    /** Options with the given memtable limit and 8 segments per tier. */
+    /** Float32, per-request options with the given memtable limit and segments per tier. */
+    public Options(int memtableLimit, int segmentsPerTier) {
+      this(
+          memtableLimit,
+          segmentsPerTier,
+          Storage.FLOAT32,
+          DEFAULT_OVERSAMPLE,
+          Durability.REQUEST,
+          DEFAULT_SYNC_INTERVAL);
+    }
+
+    /** Float32 options with the given memtable limit and 8 segments per tier. */
     public Options(int memtableLimit) {
       this(memtableLimit, 8);
     }
 
-    /** The defaults: a memtable of 10,000 IDs and 8 segments per tier (Lucene's default). */
+    /**
+     * The defaults: float32, a memtable of 10,000 IDs, 8 segments per tier (Lucene's default), and
+     * durability per request.
+     */
     public static Options defaults() {
       return new Options(10_000, 8);
     }
+
+    /** These options with another storage and oversample factor. */
+    public Options withStorage(Storage newStorage, int newOversample) {
+      return new Options(
+          memtableLimit, segmentsPerTier, newStorage, newOversample, durability, syncInterval);
+    }
+
+    /** These options with another durability and sync interval. */
+    public Options withDurability(Durability newDurability, Duration newSyncInterval) {
+      return new Options(
+          memtableLimit, segmentsPerTier, storage, oversample, newDurability, newSyncInterval);
+    }
+  }
+
+  /** When a write is forced to disk (ADR-0001 decision 1). */
+  public enum Durability {
+    /** A write is forced, and visible to search, before it returns. */
+    REQUEST,
+    /**
+     * A write returns after its WAL append. A background thread forces the WAL and applies the
+     * waiting writes at each sync interval. A crash or a power loss can lose the writes of the last
+     * interval; recovery keeps the writes up to the first lost one, and never a later one. Search
+     * sees a write after the next drain; {@link #get} and {@link #size} drain first.
+     */
+    INTERVAL
+  }
+
+  /** Vector storage of the segments (ADR-0005). The memtable always holds float32. */
+  public enum Storage {
+    /** Float32 vectors only; search scans them. */
+    FLOAT32,
+    /** Int8 codes and float32 vectors; search scans the codes, then reranks with float32. */
+    INT8
   }
 
   /** Test hook: called at each crash point of the write path. It may throw to simulate a crash. */
@@ -135,6 +218,10 @@ public final class DurableCollection implements Closeable {
   static final String DB_FILE = "collection.db";
   private static final String DIM_KEY = "dim";
   private static final String METRIC_KEY = "metric";
+  private static final String STORAGE_KEY = "storage";
+
+  /** Durability of the last open; it tells recovery how the newest WAL file was written. */
+  private static final String DURABILITY_KEY = "wal_durability";
 
   private final Path dir;
   private final int dim;
@@ -161,6 +248,12 @@ public final class DurableCollection implements Closeable {
   private final List<Path> walFiles = new ArrayList<>();
   private @Nullable WalWriter wal;
   private long nextSequence;
+
+  /** Batches appended to the WAL and not yet drained (forced and applied). */
+  private final List<WalBatch> undrained = new ArrayList<>();
+
+  private int undrainedOps;
+  private @Nullable ScheduledExecutorService syncer;
 
   private volatile boolean closed;
   private volatile @Nullable Exception failure;
@@ -302,13 +395,16 @@ public final class DurableCollection implements Closeable {
     RecordStore store = RecordStore.open(dir.resolve(DB_FILE));
     DurableCollection c = null;
     try {
-      checkSettings(store, dim, metric);
+      checkSettings(store, dim, metric, options.storage());
       c = new DurableCollection(dir, dim, metric, options, store, store.readManifest(), faults);
       c.writer.lock();
       try {
         c.recover();
       } finally {
         c.writer.unlock();
+      }
+      if (options.durability() == Durability.INTERVAL) {
+        c.startSyncer();
       }
       return c;
     } catch (IOException | RuntimeException e) {
@@ -325,23 +421,39 @@ public final class DurableCollection implements Closeable {
     }
   }
 
-  private static void checkSettings(RecordStore store, int dim, Metric metric) throws IOException {
+  private static void checkSettings(RecordStore store, int dim, Metric metric, Storage storage)
+      throws IOException {
     Optional<String> storedDim = store.setting(DIM_KEY);
     if (storedDim.isEmpty()) {
-      store.putSettings(Map.of(DIM_KEY, Integer.toString(dim), METRIC_KEY, metric.name()));
+      store.putSettings(
+          Map.of(
+              DIM_KEY,
+              Integer.toString(dim),
+              METRIC_KEY,
+              metric.name(),
+              STORAGE_KEY,
+              storage.name()));
       return;
     }
     String storedMetric = store.setting(METRIC_KEY).orElse("");
-    if (!storedDim.get().equals(Integer.toString(dim)) || !storedMetric.equals(metric.name())) {
+    String storedStorage = store.setting(STORAGE_KEY).orElse("");
+    if (!storedDim.get().equals(Integer.toString(dim))
+        || !storedMetric.equals(metric.name())
+        || !storedStorage.equals(storage.name())) {
       throw new IllegalArgumentException(
           "collection has dim "
               + storedDim.get()
-              + " and metric "
+              + ", metric "
               + storedMetric
-              + ", not "
+              + ", and storage "
+              + storedStorage
+              + "; not "
               + dim
-              + " and "
-              + metric);
+              + ", "
+              + metric
+              + ", and "
+              + storage
+              + ". A change of storage needs a rebuild of the collection.");
     }
   }
 
@@ -364,15 +476,25 @@ public final class DurableCollection implements Closeable {
     long flushed = manifest.flushedSequence();
     long last = flushed;
     long previous = 0;
-    for (Path file : WalReader.listFiles(dir)) {
+    List<Path> logs = WalReader.listFiles(dir);
+    // Only the newest WAL file can have a tail written after its last force: a flush drains
+    // before it starts a new file.
+    boolean lastWasInterval =
+        store.setting(DURABILITY_KEY).orElse("").equals(Durability.INTERVAL.name());
+    for (Path file : logs) {
+      boolean newest = file.equals(logs.getLast());
       WalReader.Result r =
           WalReader.replay(
               file,
               previous,
               true,
+              newest && lastWasInterval
+                  ? WalReader.Recovery.POINT_IN_TIME
+                  : WalReader.Recovery.TORN_TAIL,
               (first, count, payload) -> {
                 if (first > flushed) {
-                  applyDurable(first, WalBatchCodec.decode(payload, count), false);
+                  List<WalOperation> ops = WalBatchCodec.decode(payload, count);
+                  applyDurable(List.of(new WalBatch(first, ops)), false);
                 }
               });
       previous = r.lastSequence();
@@ -385,6 +507,8 @@ public final class DurableCollection implements Closeable {
     }
     nextSequence = last + 1;
     publish(withPending(current.segments(), store.staleRows(), true));
+    // Recorded before the first append of this open, so the next recovery reads it.
+    store.replaceSetting(DURABILITY_KEY, options.durability().name());
     startWal();
     if (memSequences.size() >= options.memtableLimit()) {
       flushMemtable();
@@ -406,6 +530,33 @@ public final class DurableCollection implements Closeable {
     } catch (IOException | RuntimeException ex) {
       s.close();
       throw ex;
+    }
+  }
+
+  private void startSyncer() {
+    ScheduledExecutorService s =
+        Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().name("vectordb-wal-sync-", 0).daemon().factory());
+    long nanos = options.syncInterval().toNanos();
+    // The task catches its own errors (they go to failure), so the future never holds one.
+    var _ = s.scheduleWithFixedDelay(this::drainInBackground, nanos, nanos, TimeUnit.NANOSECONDS);
+    syncer = s;
+  }
+
+  /** Stops the background drain and waits for a running one. The writer lock must not be held. */
+  private void stopSyncer() throws IOException {
+    ScheduledExecutorService s = syncer;
+    if (s == null) {
+      return;
+    }
+    s.shutdown();
+    try {
+      if (!s.awaitTermination(1, TimeUnit.MINUTES)) {
+        throw new IOException("background WAL sync did not stop");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IOException("interrupted while the background WAL sync stops", e);
     }
   }
 
@@ -440,6 +591,7 @@ public final class DurableCollection implements Closeable {
     writer.lock();
     try {
       checkUsable();
+      drain();
       return store.count();
     } finally {
       writer.unlock();
@@ -448,7 +600,8 @@ public final class DurableCollection implements Closeable {
 
   /**
    * Inserts or replaces records. The batch is validated first; if a record is invalid, nothing is
-   * written. When this method returns, the batch is durable.
+   * written. When this method returns, the batch is durable with {@link Durability#REQUEST}, and
+   * appended to the WAL with {@link Durability#INTERVAL}.
    *
    * @throws IllegalArgumentException if a record has an empty ID, a vector of the wrong dimension
    *     or with NaN or infinity, or metadata of an unsupported type
@@ -463,7 +616,7 @@ public final class DurableCollection implements Closeable {
       if (metric == Metric.COSINE) {
         VectorMath.normalizeInPlace(v);
       }
-      ops.add(new WalOperation.Upsert(r.id(), v, r.metadata(), null));
+      ops.add(new WalOperation.Upsert(r.id(), v, r.metadata(), r.text()));
     }
     writer.lock();
     try {
@@ -475,8 +628,8 @@ public final class DurableCollection implements Closeable {
   }
 
   /**
-   * Deletes records by ID. Unknown IDs are ignored. When this method returns, the delete is
-   * durable.
+   * Deletes records by ID. Unknown IDs are ignored. When this method returns, the delete is durable
+   * with {@link Durability#REQUEST}, and appended to the WAL with {@link Durability#INTERVAL}.
    *
    * @return the number of IDs that had a live record
    */
@@ -488,6 +641,7 @@ public final class DurableCollection implements Closeable {
     writer.lock();
     try {
       checkUsable();
+      drain(); // isLive reads the records table
       List<WalOperation> ops = new ArrayList<>();
       for (String id : unique) {
         if (isLive(id)) {
@@ -507,6 +661,7 @@ public final class DurableCollection implements Closeable {
     writer.lock();
     try {
       checkUsable();
+      drain();
       if (memSequences.containsKey(id)) {
         return memVectors.get(id);
       }
@@ -518,7 +673,7 @@ public final class DurableCollection implements Closeable {
           Objects.requireNonNull(stored.get().location(), "flushed record without a location");
       // The writer lock keeps the segment mapped: only a writer retires a segment.
       float[] v = view(current.segments(), loc.segment()).ref.segment.vector(loc.row());
-      return Optional.of(new VectorRecord(id, v, stored.get().metadata()));
+      return Optional.of(new VectorRecord(id, v, stored.get().metadata(), stored.get().text()));
     } finally {
       writer.unlock();
     }
@@ -560,6 +715,13 @@ public final class DurableCollection implements Closeable {
     }
   }
 
+  /**
+   * Scores the segments of a snapshot and merges the result with the memtable hits.
+   *
+   * <p>With {@link Storage#INT8}, the scan reads int8 codes and keeps the best {@code k *
+   * oversample} rows; then those rows are rescored with their float32 vectors (rerank). With
+   * oversample 0, the int8 scores are the result.
+   */
   private List<Hit> searchSegments(
       Snapshot snap,
       List<Hit> memHits,
@@ -568,29 +730,52 @@ public final class DurableCollection implements Closeable {
       int k,
       @Nullable Predicate<Map<String, Object>> filter)
       throws IOException {
-    PriorityQueue<Candidate> heap =
+    boolean l2 = metric == Metric.L2;
+    boolean int8 = options.storage() == Storage.INT8;
+    int poolSize = int8 && options.oversample() > 0 ? k * options.oversample() : k;
+    PriorityQueue<Candidate> pool =
         new PriorityQueue<>(Comparator.comparingDouble(Candidate::score));
-    for (Hit h : memHits) {
-      offer(heap, k, new Candidate(h.score(), h, null, 0));
-    }
     float[] block = new float[VectorCollection.BLOCK_ROWS];
     for (SegmentView v : snap.segments()) {
       Segment seg = v.ref.segment;
+      boolean codes = int8 && seg.hasCodes();
+      float[] prepared = codes ? seg.prepareInt8(q) : null;
       int rows = seg.rows();
       for (int start = 0; start < rows; start += block.length) {
         int n = Math.min(block.length, rows - start);
-        seg.scoreRows(q, qq, metric == Metric.L2, start, n, block);
+        if (prepared != null) {
+          seg.scoreRowsInt8(prepared, qq, l2, start, n, block);
+        } else {
+          seg.scoreRows(q, qq, l2, start, n, block);
+        }
         for (int i = 0; i < n; i++) {
           int row = start + i;
           float s = block[i];
-          if (!v.isLive(row) || (heap.size() == k && s <= heap.peek().score())) {
+          if (!v.isLive(row) || (pool.size() == poolSize && s <= pool.peek().score())) {
             continue;
           }
           if (filter != null && !filter.test(MetadataCodec.decode(seg.metadataBytes(row)))) {
             continue;
           }
-          offer(heap, k, new Candidate(s, null, v, row));
+          offer(pool, poolSize, new Candidate(s, null, v, row));
         }
+      }
+    }
+
+    PriorityQueue<Candidate> heap =
+        new PriorityQueue<>(Comparator.comparingDouble(Candidate::score));
+    for (Hit h : memHits) {
+      offer(heap, k, new Candidate(h.score(), h, null, 0));
+    }
+    boolean rerank = int8 && options.oversample() > 0;
+    float[] one = new float[1];
+    for (Candidate c : pool) {
+      SegmentView v = Objects.requireNonNull(c.segment());
+      if (rerank && v.ref.segment.hasCodes()) {
+        v.ref.segment.scoreRows(q, qq, l2, c.row(), 1, one);
+        offer(heap, k, new Candidate(one[0], null, v, c.row()));
+      } else {
+        offer(heap, k, c);
       }
     }
 
@@ -637,6 +822,7 @@ public final class DurableCollection implements Closeable {
     writer.lock();
     try {
       checkUsable();
+      drain();
       return compactWhileDue();
     } catch (IOException | RuntimeException e) {
       failure = e;
@@ -651,19 +837,26 @@ public final class DurableCollection implements Closeable {
    */
   @Override
   public void close() throws IOException {
+    stopSyncer();
     writer.lock();
     try {
       if (closed) {
         return;
       }
-      Lock w = state.writeLock();
-      w.lock();
       try {
-        closed = true; // no search acquires a snapshot after this
+        if (failure == null) {
+          drain(); // applies acknowledged writes; the WAL keeps them in any case
+        }
       } finally {
-        w.unlock();
+        Lock w = state.writeLock();
+        w.lock();
+        try {
+          closed = true; // no search acquires a snapshot after this
+        } finally {
+          w.unlock();
+        }
+        closeFiles();
       }
-      closeFiles();
     } finally {
       writer.unlock();
     }
@@ -676,16 +869,17 @@ public final class DurableCollection implements Closeable {
       return;
     }
     byte[] payload = WalBatchCodec.encode(ops); // rejects bad metadata before any write
-    long first = nextSequence;
+    WalBatch batch = new WalBatch(nextSequence, ops);
     try {
-      WalWriter w = Objects.requireNonNull(wal, "wal");
-      w.append(first, ops.size(), payload);
-      w.sync(); // durable from here; recovery replays it
-      faults.at(CrashPoint.AFTER_WAL_SYNC);
+      Objects.requireNonNull(wal, "wal").append(batch.firstSequence(), ops.size(), payload);
       nextSequence += ops.size();
-      applyDurable(first, ops, true);
-      if (memSequences.size() >= options.memtableLimit()) {
-        flushMemtable();
+      undrained.add(batch);
+      undrainedOps += ops.size();
+      if (options.durability() == Durability.REQUEST) {
+        drain();
+      }
+      if (memSequences.size() + undrainedOps >= options.memtableLimit()) {
+        flushMemtable(); // drains first; also bounds the undrained batches
       }
     } catch (IOException | RuntimeException e) {
       failure = e;
@@ -694,41 +888,70 @@ public final class DurableCollection implements Closeable {
   }
 
   /**
-   * Applies a durable batch to the records table and the memtable.
+   * Forces the WAL, then applies the undrained batches to the records table (one transaction) and
+   * the memtable. Writer lock held.
+   */
+  private void drain() throws IOException {
+    if (undrained.isEmpty()) {
+      return;
+    }
+    try {
+      Objects.requireNonNull(wal, "wal").sync(); // durable from here; recovery replays it
+      faults.at(CrashPoint.AFTER_WAL_SYNC);
+      applyDurable(undrained, true);
+      undrained.clear();
+      undrainedOps = 0;
+    } catch (IOException | RuntimeException e) {
+      failure = e;
+      throw e;
+    }
+  }
+
+  /** Background drain of {@link Durability#INTERVAL}. An error makes the collection unusable. */
+  private void drainInBackground() {
+    writer.lock();
+    try {
+      if (!closed && failure == null) {
+        drain();
+      }
+    } catch (IOException | RuntimeException e) {
+      // drain() stored the error in failure; the next call reports it
+    } finally {
+      writer.unlock();
+    }
+  }
+
+  /**
+   * Applies durable batches to the records table and the memtable.
    *
    * @param markStale look up and publish the new pending tombstones now (false during WAL replay,
    *     which loads them all at the end)
    */
-  private void applyDurable(long first, List<WalOperation> ops, boolean markStale)
-      throws IOException {
-    store.apply(first, ops);
+  private void applyDurable(List<WalBatch> batches, boolean markStale) throws IOException {
+    store.apply(batches);
     List<RecordStore.Location> stale = new ArrayList<>();
     if (markStale) {
-      for (WalOperation op : ops) {
-        String id =
-            switch (op) {
-              case WalOperation.Upsert u -> u.id();
-              case WalOperation.Delete d -> d.id();
-            };
-        store.staleRow(id).ifPresent(stale::add);
+      for (WalBatch b : batches) {
+        for (WalOperation op : b.operations()) {
+          store.staleRow(op.id()).ifPresent(stale::add);
+        }
       }
     }
     Lock w = state.writeLock();
     w.lock();
     try {
-      long seq = first;
-      for (WalOperation op : ops) {
-        switch (op) {
-          case WalOperation.Upsert u -> {
-            memVectors.upsert(List.of(new VectorRecord(u.id(), u.vector(), u.metadata())));
-            memSequences.put(u.id(), seq);
+      for (WalBatch b : batches) {
+        long seq = b.firstSequence();
+        for (WalOperation op : b.operations()) {
+          switch (op) {
+            case WalOperation.Upsert u ->
+                memVectors.upsert(
+                    List.of(new VectorRecord(u.id(), u.vector(), u.metadata(), u.text())));
+            case WalOperation.Delete d -> memVectors.delete(List.of(d.id()));
           }
-          case WalOperation.Delete d -> {
-            memVectors.delete(List.of(d.id()));
-            memSequences.put(d.id(), seq);
-          }
+          memSequences.put(op.id(), seq);
+          seq++;
         }
-        seq++;
       }
       if (!stale.isEmpty()) {
         current = withPending(current.segments(), stale, false);
@@ -739,6 +962,7 @@ public final class DurableCollection implements Closeable {
   }
 
   private void flushMemtable() throws IOException {
+    drain(); // the old WAL file must be fully forced before the next one starts
     if (memSequences.isEmpty()) {
       return;
     }
@@ -776,7 +1000,8 @@ public final class DurableCollection implements Closeable {
           vectors,
           idArray,
           seqArray,
-          meta);
+          meta,
+          options.storage() == Storage.INT8);
       added.add(new Manifest.SegmentEntry(segmentId, rows, 0, 0));
       faults.at(CrashPoint.AFTER_SEGMENT_WRITE);
     }
@@ -890,7 +1115,15 @@ public final class DurableCollection implements Closeable {
     List<Manifest.SegmentEntry> added = new ArrayList<>();
     if (rows > 0) {
       SegmentWriter.write(
-          dir.resolve(Segment.fileName(segmentId)), segmentId, dim, rows, vectors, ids, seqs, meta);
+          dir.resolve(Segment.fileName(segmentId)),
+          segmentId,
+          dim,
+          rows,
+          vectors,
+          ids,
+          seqs,
+          meta,
+          options.storage() == Storage.INT8);
       added.add(new Manifest.SegmentEntry(segmentId, rows, 0, 0));
     }
     faults.at(CrashPoint.AFTER_COMPACTION_WRITE);
