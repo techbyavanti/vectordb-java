@@ -40,6 +40,9 @@ public final class HybridReport {
   private static final int[] RRF_K = {10, 30, 60, 100};
   private static final int[] CANDIDATES = {100, 200, 400};
 
+  /** Keyword-list weights for the weighted sweep; the vector list has weight 1. */
+  private static final double[] KEYWORD_WEIGHTS = {0.2, 0.4, 0.6, 0.8};
+
   private HybridReport() {}
 
   public static void main(String[] args) throws Exception {
@@ -63,7 +66,12 @@ public final class HybridReport {
                     + " (checked against pytrec_eval, lesson L2).")
             .note(
                 "hybrid = Reciprocal Rank Fusion of the top candidateK of each list; the final"
-                    + " list has 100 results, so candidateK starts at 100.")
+                    + " list has 100 results, so candidateK starts at 100. The vector list has"
+                    + " weight 1; 'keyword weight' scales the keyword list (Elasticsearch and"
+                    + " Qdrant weighted RRF).")
+            .note(
+                "All settings are measured on the test queries, so the best row of each dataset"
+                    + " is optimistic. A default must be good on every dataset.")
             .note(
                 "Vector search is exact, so the numbers measure the query modes, not HNSW"
                     + " recall.");
@@ -115,21 +123,18 @@ public final class HybridReport {
               c.searchKeyword(q.getValue(), Arrays.stream(CANDIDATES).max().orElseThrow(), null));
           klat[qi++] = (System.nanoTime() - s) / 1e6;
         }
-        report.row(row(name, "vector", "-", "-", top(vector, DEPTH), d, vlat));
-        report.row(row(name, "keyword", "-", "-", top(keyword, DEPTH), d, klat));
+        report.row(row(name, "vector", "-", "-", "-", top(vector, DEPTH), d, vlat));
+        report.row(row(name, "keyword", "-", "-", "-", top(keyword, DEPTH), d, klat));
         for (int rrfK : RRF_K) {
           for (int cand : CANDIDATES) {
-            Map<String, List<String>> fused = new LinkedHashMap<>();
-            for (String q : d.queries().keySet()) {
-              fused.put(
-                  q,
-                  ids(
-                      Rrf.fuse(
-                          List.of(head(vector.get(q), cand), head(keyword.get(q), cand)),
-                          rrfK,
-                          DEPTH)));
-            }
-            report.row(row(name, "hybrid", rrfK, cand, fused, d, null));
+            Map<String, List<String>> fused = fuse(d, vector, keyword, rrfK, cand, 1);
+            report.row(row(name, "hybrid", rrfK, cand, 1.0, fused, d, null));
+          }
+        }
+        for (int rrfK : new int[] {10, Rrf.DEFAULT_K}) {
+          for (double w : KEYWORD_WEIGHTS) {
+            Map<String, List<String>> fused = fuse(d, vector, keyword, rrfK, CANDIDATES[0], w);
+            report.row(row(name, "hybrid", rrfK, CANDIDATES[0], w, fused, d, null));
           }
         }
       }
@@ -139,11 +144,27 @@ public final class HybridReport {
     System.err.println("wrote " + out.resolve("hybrid-beir.md"));
   }
 
+  private static Map<String, List<String>> fuse(
+      BeirDataset d,
+      Map<String, List<Hit>> vector,
+      Map<String, List<Hit>> keyword,
+      int rrfK,
+      int cand,
+      double keywordWeight) {
+    Map<String, List<String>> fused = new LinkedHashMap<>();
+    for (String q : d.queries().keySet()) {
+      List<List<Hit>> lists = List.of(head(vector.get(q), cand), head(keyword.get(q), cand));
+      fused.put(q, ids(Rrf.fuse(lists, new double[] {1, keywordWeight}, rrfK, DEPTH)));
+    }
+    return fused;
+  }
+
   private static Map<String, Object> row(
       String name,
       String mode,
       Object rrfK,
       Object cand,
+      Object keywordWeight,
       Map<String, List<String>> ranked,
       BeirDataset d,
       double @Nullable [] lat) {
@@ -154,6 +175,7 @@ public final class HybridReport {
     row.put("mode", mode);
     row.put("rrf k", rrfK);
     row.put("candidateK", cand);
+    row.put("keyword weight", keywordWeight);
     row.put("nDCG@10", e.mean().get("ndcg_cut_10"));
     row.put("recall@100", e.mean().get("recall_100"));
     if (lat != null) {

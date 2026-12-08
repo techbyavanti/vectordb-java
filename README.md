@@ -35,7 +35,7 @@ mvn spotless:apply     # format the code (Google Java Style)
 ## Datasets and benchmarks
 
 ```bash
-./scripts/setup-python.sh                        # .venv with h5py, pytrec_eval, bm25s
+./scripts/setup-python.sh                        # .venv with h5py, pytrec_eval, bm25s, fastembed
 ./scripts/datasets/fetch.sh                      # SIFT-1M, GloVe-100, BEIR SciFact into data/ (about 1 GB)
 
 # Exact-search baseline: recall@10 and latency per dataset -> benchmarks/reports/
@@ -60,9 +60,23 @@ java -Xmx4g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchma
 java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
     dev.vectordb.bench.ColdReadReport --datasets sift-128-euclidean,glove-100-angular
 
-# Phase 1 against the Phase 0 baseline (full datasets; reads exact-baseline.json)
+# Phase 1 against the in-memory exact baseline, measured in the same run (lesson L20)
 java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
     dev.vectordb.bench.Phase1Report --datasets sift-128-euclidean,glove-100-angular
+
+# HNSW recall against latency, with an efSearch sweep -> benchmarks/reports/hnsw.md
+java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+    dev.vectordb.bench.AnnReport --datasets sift-128-euclidean
+
+# Filtered search: each filter strategy at selectivities 1% to 90%
+java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+    dev.vectordb.bench.FilterReport --datasets sift-128-euclidean
+
+# Hybrid search on BEIR: embed once (BAAI/bge-base-en-v1.5), then vector, keyword, and RRF
+./scripts/datasets/fetch.sh nfcorpus fiqa
+for d in scifact nfcorpus fiqa; do .venv/bin/python -I scripts/eval/embed_beir.py $d; done
+java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+    dev.vectordb.bench.HybridReport --datasets scifact,nfcorpus,fiqa
 
 # Check the Java metrics against pytrec_eval on BEIR SciFact
 .venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact

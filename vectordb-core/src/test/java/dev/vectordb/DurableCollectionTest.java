@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.vectordb.DurableCollection.CrashPoint;
+import dev.vectordb.DurableCollection.Fusion;
 import dev.vectordb.DurableCollection.Options;
 import dev.vectordb.storage.Manifest.SegmentEntry;
 import java.io.IOException;
@@ -891,8 +892,14 @@ class DurableCollectionTest {
       assertEquals("both", hits.get(0).id());
       assertTrue(ids(hits).contains("keyword-only"), "keyword-only match: " + ids(hits));
       assertTrue(ids(hits).contains("vector-only"), "vector-only match: " + ids(hits));
+      Fusion vectorOnly = Fusion.DEFAULT.withWeights(1, 0);
+      assertEquals(
+          ids(c.search(unit(0), 3, null)),
+          ids(c.searchHybrid(unit(0), "invoice", 3, null, vectorOnly)));
       assertThrows(
-          IllegalArgumentException.class, () -> c.searchHybrid(unit(0), "x", 5, null, 60, 4));
+          IllegalArgumentException.class,
+          () -> c.searchHybrid(unit(0), "x", 5, null, Fusion.DEFAULT.withCandidateK(4)));
+      assertThrows(IllegalArgumentException.class, () -> Fusion.DEFAULT.withWeights(-1, 1));
     }
   }
 

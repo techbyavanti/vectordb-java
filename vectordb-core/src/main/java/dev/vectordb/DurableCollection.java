@@ -805,34 +805,72 @@ public final class DurableCollection implements Closeable {
   }
 
   /**
-   * Hybrid search (ADR-0006): the top {@code candidateK} of vector search and of keyword search,
-   * fused with Reciprocal Rank Fusion with constant {@code rrfK}. Scores are fused RRF scores. Both
-   * lists apply {@code filter}. The two searches run one after the other, so a write between them
-   * can be in one list and not the other.
+   * How {@link #searchHybrid} fuses the vector and keyword lists (ADR-0006).
    *
-   * @param candidateK results taken from each list, at least {@code k}
+   * @param rrfK the RRF constant {@code k}, at least 1
+   * @param candidateK results taken from each list, at least the requested {@code k}
+   * @param vectorWeight RRF weight of the vector list, finite and not negative
+   * @param keywordWeight RRF weight of the keyword list, finite and not negative
+   */
+  public record Fusion(int rrfK, int candidateK, double vectorWeight, double keywordWeight) {
+
+    /** RRF k = 60, 100 candidates from each list, equal weights. */
+    public static final Fusion DEFAULT = new Fusion(Rrf.DEFAULT_K, DEFAULT_CANDIDATE_K, 1, 1);
+
+    public Fusion {
+      if (rrfK < 1 || candidateK < 1) {
+        throw new IllegalArgumentException("rrfK and candidateK must be at least 1");
+      }
+      if (!(vectorWeight >= 0 && Double.isFinite(vectorWeight))
+          || !(keywordWeight >= 0 && Double.isFinite(keywordWeight))) {
+        throw new IllegalArgumentException("weights must be finite and not negative");
+      }
+    }
+
+    public Fusion withRrfK(int rrfK) {
+      return new Fusion(rrfK, candidateK, vectorWeight, keywordWeight);
+    }
+
+    public Fusion withCandidateK(int candidateK) {
+      return new Fusion(rrfK, candidateK, vectorWeight, keywordWeight);
+    }
+
+    public Fusion withWeights(double vectorWeight, double keywordWeight) {
+      return new Fusion(rrfK, candidateK, vectorWeight, keywordWeight);
+    }
+  }
+
+  /**
+   * Hybrid search (ADR-0006): the top {@code candidateK} of vector search and of keyword search,
+   * fused with weighted Reciprocal Rank Fusion. Scores are fused RRF scores. Both lists apply
+   * {@code filter}. The two searches run one after the other, so a write between them can be in one
+   * list and not the other.
    */
   public List<Hit> searchHybrid(
       float[] vector,
       String text,
       int k,
       @Nullable Predicate<Map<String, Object>> filter,
-      int rrfK,
-      int candidateK)
+      Fusion fusion)
       throws IOException {
-    if (k < 1 || candidateK < k || rrfK < 1) {
-      throw new IllegalArgumentException("k >= 1, candidateK >= k, and rrfK >= 1 required");
+    if (k < 1 || fusion.candidateK() < k) {
+      throw new IllegalArgumentException("k >= 1 and candidateK >= k required");
     }
-    List<Hit> byVector = search(vector, candidateK, filter);
-    List<Hit> byKeyword = searchKeyword(text, candidateK, filter);
-    return Rrf.fuse(List.of(byVector, byKeyword), rrfK, k);
+    List<Hit> byVector = search(vector, fusion.candidateK(), filter);
+    List<Hit> byKeyword = searchKeyword(text, fusion.candidateK(), filter);
+    return Rrf.fuse(
+        List.of(byVector, byKeyword),
+        new double[] {fusion.vectorWeight(), fusion.keywordWeight()},
+        fusion.rrfK(),
+        k);
   }
 
-  /** {@link #searchHybrid} with RRF k = 60 and 100 candidates from each list (ADR-0006). */
+  /** {@link #searchHybrid} with {@link Fusion#DEFAULT}, and at least {@code k} candidates. */
   public List<Hit> searchHybrid(
       float[] vector, String text, int k, @Nullable Predicate<Map<String, Object>> filter)
       throws IOException {
-    return searchHybrid(vector, text, k, filter, Rrf.DEFAULT_K, Math.max(k, DEFAULT_CANDIDATE_K));
+    Fusion f = Fusion.DEFAULT;
+    return searchHybrid(vector, text, k, filter, f.withCandidateK(Math.max(k, f.candidateK())));
   }
 
   /**
