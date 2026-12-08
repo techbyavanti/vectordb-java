@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -36,9 +37,9 @@ class KeywordIndexTest {
   }
 
   /**
-   * Plan acceptance: BM25 scores match a hand-computed reference. Corpus of 5 records, 12 tokens,
-   * avgdl 2.4. "apple" is in 2 records; "banana" in 3 (more than half, so its idf is 1e-6, as in
-   * FTS5); "cherry" in 2.
+   * Plan acceptance: BM25 scores match a hand-computed reference. Without term pruning, so that the
+   * exact FTS5 formula is checked. Corpus of 5 records, 12 tokens, avgdl 2.4. "apple" is in 2
+   * records; "banana" in 3 (more than half, so its idf is 1e-6, as in FTS5); "cherry" in 2.
    */
   @Test
   void scoresMatchAHandComputedReference() throws IOException {
@@ -51,13 +52,14 @@ class KeywordIndexTest {
       put(s, "e", "apple banana"); // 2
       double avgdl = 12 / 5.0;
 
-      List<KeywordReader.KeywordHit> apple = r.keyword("apple", 10, m -> true);
+      List<KeywordReader.KeywordHit> apple = r.keyword("apple", 10, m -> true, TermPruning.NONE);
       assertEquals(List.of("a", "e"), ids(apple));
       assertEquals(bm25(2, 5, 2, 3, avgdl), apple.get(0).score(), 1e-9);
       assertEquals(bm25(2, 5, 1, 2, avgdl), apple.get(1).score(), 1e-9);
 
       // OR of two terms: a record scores the sum over the terms it contains.
-      List<KeywordReader.KeywordHit> two = r.keyword("Banana, cherry!", 10, m -> true);
+      List<KeywordReader.KeywordHit> two =
+          r.keyword("Banana, cherry!", 10, m -> true, TermPruning.NONE);
       double b = bm25(3, 5, 1, 2, avgdl) + bm25(2, 5, 1, 2, avgdl);
       double c = bm25(2, 5, 1, 4, avgdl);
       assertEquals(List.of("b", "c", "e", "a"), ids(two));
@@ -110,6 +112,7 @@ class KeywordIndexTest {
       for (String t : List.of("insert", "update", "delete")) {
         st.execute("DROP TRIGGER records_fts_" + t);
       }
+      st.execute("DROP TABLE records_fts_vocab");
       st.execute("DROP TABLE records_fts");
       st.execute("PRAGMA user_version = 1");
     }
@@ -149,6 +152,37 @@ class KeywordIndexTest {
       List<KeywordReader.KeywordHit> hits =
           r.keyword("word", 3, m -> Boolean.TRUE.equals(MetadataCodec.decode(m).get("even")));
       assertEquals(List.of("id-0", "id-2", "id-4"), ids(hits), "shorter text ranks higher");
+    }
+  }
+
+  /**
+   * Term pruning (ADR-0006): a term in at least half of the records is left out when another term
+   * stays. The ranks of the remaining matches stay; only records that match common terms alone drop
+   * out. A query of common terms only keeps all its terms.
+   */
+  @Test
+  void commonTermsAreLeftOutWhenARareTermStays() throws IOException {
+    Path db = dir.resolve("c.db");
+    try (RecordStore s = RecordStore.open(db);
+        KeywordReader r = KeywordReader.open(db, 1)) {
+      put(s, "a", "the cat");
+      put(s, "b", "the dog");
+      put(s, "c", "the bird");
+      put(s, "d", "a fish");
+      List<String> all = ids(r.keyword("the Dog", 10, m -> true, TermPruning.NONE));
+      List<String> pruned = ids(r.keyword("the Dog", 10, m -> true));
+      assertEquals(List.of("b", "a", "c"), all, "'the' is in 3 of 4 records");
+      assertEquals(List.of("b"), pruned, "'the' is left out; 'dog' stays");
+      assertEquals(List.of("a", "b", "c"), ids(r.keyword("the", 10, m -> true)), "only common");
+
+      put(s, "e", "dog"); // a commit: the cached counts are read again
+      put(s, "f", "dog");
+      put(s, "g", "dog");
+      // Now 'dog' is in 4 of 7 records (common) and 'the' in 3 of 7 (not common any more).
+      assertEquals(
+          Set.of("a", "b", "c"),
+          Set.copyOf(ids(r.keyword("the dog", 10, m -> true))),
+          "the counts were read again after the commit, so 'dog' is left out now");
     }
   }
 }

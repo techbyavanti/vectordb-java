@@ -10,7 +10,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -45,15 +47,94 @@ public final class KeywordReader implements Closeable {
   @SuppressWarnings("ArrayRecordComponent") // internal; the encoding is decoded once
   public record KeywordHit(String id, double score, byte[] metadata) {}
 
+  /**
+   * {@code rank} is {@code bm25()} by default. With {@code ORDER BY rank}, FTS5 sorts the matches
+   * itself, and the join with the records table runs only for the rows that are read; with {@code
+   * ORDER BY bm25(records_fts)}, SQLite joins every match and sorts them in a temporary B-tree.
+   */
   private static final String KEYWORD =
       """
-      SELECT r.id, -bm25(records_fts), r.metadata FROM records_fts
+      SELECT r.id, -rank, r.metadata FROM records_fts
       JOIN records r ON r.key = records_fts.rowid
-      WHERE records_fts MATCH ? ORDER BY bm25(records_fts)
+      WHERE records_fts MATCH ? ORDER BY rank
       """;
 
-  /** One pooled connection and its prepared statement. */
-  private record Reader(Connection connection, PreparedStatement keyword) {}
+  /** Terms whose record count one connection keeps. */
+  private static final int MAX_CACHED_TERMS = 10_000;
+
+  /**
+   * One pooled connection, its statements, and its cache of record counts. The cache holds while
+   * {@code PRAGMA data_version} is the same, that is, until another connection commits. Used by one
+   * search at a time.
+   */
+  private static final class Reader {
+    final Connection connection;
+    final PreparedStatement keyword;
+    final PreparedStatement vocab;
+    final PreparedStatement records;
+    final PreparedStatement dataVersion;
+    final Map<String, Long> recordsWithTerm =
+        new LinkedHashMap<>(64, 0.75f, true) {
+          private static final long serialVersionUID = 1L;
+
+          @Override
+          protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+            return size() > MAX_CACHED_TERMS;
+          }
+        };
+    long version = -1;
+    long recordCount;
+
+    Reader(Connection c) throws SQLException {
+      this.connection = c;
+      this.keyword = c.prepareStatement(KEYWORD);
+      this.vocab = c.prepareStatement("SELECT doc FROM records_fts_vocab WHERE term = ?");
+      this.records = c.prepareStatement("SELECT count(*) FROM records_fts");
+      this.dataVersion = c.prepareStatement("PRAGMA data_version");
+    }
+
+    /** {@code terms} without those in at least half of the records, or all when none would stay. */
+    List<String> withoutCommonTerms(List<String> terms) throws SQLException {
+      refresh();
+      List<String> kept = new ArrayList<>(terms.size());
+      for (String t : terms) {
+        if (2 * recordsWith(KeywordQuery.fold(t)) < recordCount) {
+          kept.add(t);
+        }
+      }
+      return kept.isEmpty() ? terms : kept;
+    }
+
+    private void refresh() throws SQLException {
+      long v = single(dataVersion);
+      if (v != version) {
+        recordsWithTerm.clear();
+        recordCount = single(records);
+        version = v;
+      }
+    }
+
+    private long recordsWith(String foldedTerm) throws SQLException {
+      Long cached = recordsWithTerm.get(foldedTerm);
+      if (cached != null) {
+        return cached;
+      }
+      vocab.setString(1, foldedTerm);
+      long n;
+      try (ResultSet rs = vocab.executeQuery()) {
+        n = rs.next() ? rs.getLong(1) : 0;
+      }
+      recordsWithTerm.put(foldedTerm, n);
+      return n;
+    }
+
+    private static long single(PreparedStatement st) throws SQLException {
+      try (ResultSet rs = st.executeQuery()) {
+        rs.next();
+        return rs.getLong(1);
+      }
+    }
+  }
 
   private final List<Reader> all;
   private final BlockingQueue<Reader> idle;
@@ -82,7 +163,7 @@ public final class KeywordReader implements Closeable {
           st.execute("PRAGMA query_only = ON");
           st.execute("PRAGMA busy_timeout = 5000");
         }
-        readers.add(new Reader(c, c.prepareStatement(KEYWORD)));
+        readers.add(new Reader(c));
       }
       return new KeywordReader(readers);
     } catch (SQLException e) {
@@ -93,17 +174,27 @@ public final class KeywordReader implements Closeable {
   }
 
   /**
+   * As {@link #keyword(String, int, MetadataFilter, TermPruning)}, with {@link
+   * TermPruning#COMMON_TERMS}.
+   */
+  public List<KeywordHit> keyword(String query, int k, MetadataFilter accept) throws IOException {
+    return keyword(query, k, accept, TermPruning.COMMON_TERMS);
+  }
+
+  /**
    * Records whose text matches any term of {@code query}, best BM25 score first. {@code accept}
    * sees the metadata encoding of each match in rank order; the search stops after {@code k}
    * accepted matches.
    *
    * @param query free text; each term is matched literally (FTS5 operators are not parsed)
+   * @param pruning which terms to leave out of the match
    * @throws IllegalStateException if this reader is closed
    */
-  public List<KeywordHit> keyword(String query, int k, MetadataFilter accept) throws IOException {
-    String match = KeywordQuery.toFts5(query);
+  public List<KeywordHit> keyword(String query, int k, MetadataFilter accept, TermPruning pruning)
+      throws IOException {
+    List<String> terms = KeywordQuery.terms(query);
     List<KeywordHit> hits = new ArrayList<>();
-    if (match.isEmpty() || k < 1) {
+    if (terms.isEmpty() || k < 1) {
       return hits;
     }
     Lock read = gate.readLock();
@@ -114,8 +205,10 @@ public final class KeywordReader implements Closeable {
       }
       Reader r = borrow();
       try {
-        r.keyword().setString(1, match);
-        try (ResultSet rs = r.keyword().executeQuery()) {
+        List<String> used =
+            pruning == TermPruning.COMMON_TERMS ? r.withoutCommonTerms(terms) : terms;
+        r.keyword.setString(1, KeywordQuery.toFts5(used));
+        try (ResultSet rs = r.keyword.executeQuery()) {
           while (hits.size() < k && rs.next()) {
             byte[] meta = rs.getBytes(3);
             if (accept.test(meta)) {
@@ -166,7 +259,7 @@ public final class KeywordReader implements Closeable {
   private static void closeAll(List<Reader> readers, Exception failure) {
     for (Reader r : readers) {
       try {
-        r.connection().close();
+        r.connection.close();
       } catch (SQLException e) {
         failure.addSuppressed(e);
       }

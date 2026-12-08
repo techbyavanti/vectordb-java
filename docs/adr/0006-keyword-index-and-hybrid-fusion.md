@@ -9,7 +9,7 @@ Vector search finds records with a similar meaning. It can miss exact terms, suc
 
 ## Open-source designs compared
 
-Sources read on 2026-12-07: SQLite `ext/fts5/fts5_aux.c` (the `bm25()` function) and the FTS5 documentation; the Elasticsearch RRF retriever reference and the Elastic weighted-RRF article; the Qdrant hybrid-query documentation and its hybrid-search tuning guide; the Weaviate hybrid-search documentation. Chroma's schema (ADR-0003) was read on 2026-12-06.
+Sources read on 2026-12-07: SQLite `ext/fts5/fts5_aux.c` (the `bm25()` function) and the FTS5 documentation; the Elasticsearch RRF retriever reference and the Elastic weighted-RRF article; the Qdrant hybrid-query documentation and its hybrid-search tuning guide; the Weaviate hybrid-search documentation. Chroma's schema (ADR-0003) was read on 2026-12-06. For faster keyword search, read on 2026-12-08: the FTS5 documentation on `fts5vocab`, `rank`, and sorted queries; Lucene `MaxScoreBulkScorer` and `WANDScorer` (top-k pruning).
 
 | Topic | Elasticsearch | Qdrant | Weaviate | Chroma | This project |
 |---|---|---|---|---|---|
@@ -37,6 +37,8 @@ FTS5 `bm25()` (from `fts5_aux.c`): `idf = ln((N - n + 0.5) / (n + 0.5))`, set to
 - Query: free text is split into terms as `unicode61` splits it (Unicode categories `L*`, `N*`, `Co`). Each term is quoted, and the terms are joined with `OR`. So FTS5 operators and punctuation in user text are literal, and no user text is a syntax error.
 - Score: FTS5 `bm25()` negated, so that higher is better.
 - `DurableCollection.searchKeyword(query, k, filter)` reads matches in rank order and applies the filter until it has `k` results.
+- Common terms (`TermPruning.COMMON_TERMS`, the default): a query term that is in at least half of the records is left out of the match when another term stays. FTS5 gives such a term an IDF of 1e-6, so it adds almost nothing to a score, but in an `OR` query it makes almost every record match, and FTS5 scores every match. Lucene and Elasticsearch skip such work with top-k pruning (MaxScore, WAND), which FTS5 does not have; leaving out a term with an IDF of 1e-6 has almost the same effect, and the result differs only by those near-zero scores. The record count of each term comes from an `fts5vocab` table (schema version 3) and is cached per connection until `PRAGMA data_version` shows a commit by another connection. Records that match only common terms are not returned; a query of only common terms keeps all its terms.
+- Order: `ORDER BY rank` (`rank` is `bm25()` by default). FTS5 then sorts the matches itself, and the join with the records table runs only for the rows that are read. `ORDER BY bm25(records_fts)` made SQLite join every match and sort in a temporary B-tree (`EXPLAIN QUERY PLAN`).
 - Keyword search runs on a bounded pool of read-only SQLite connections (`KeywordReader`, `PRAGMA query_only = ON`; one connection per processor, at most 8). SQLite in WAL mode lets these readers run in parallel with each other and with the one writer, and each search sees the last committed records-table state. Keyword search does not take the writer lock, so writes, flushes, and graph builds do not delay it. Chroma uses one read connection per thread (`PerThreadPool` in `chromadb/db/impl/sqlite_pool.py`, read on 2026-12-07); with virtual threads that would not be bounded, so this project uses a fixed pool. `close()` waits for the searches that are running.
 
 ### Hybrid fusion
@@ -74,7 +76,19 @@ FTS5 `bm25()` (from `fts5_aux.c`): `idf = ln((N - n + 0.5) / (n + 0.5))`, set to
 - Keyword weight 0.4 was the best on SciFact and FiQA, and within 0.0003 of the best (0.6) on NFCorpus. The weights were measured on the test queries, so the numbers are optimistic. A choice made on any two datasets is 0.4, so the choice does not depend on one dataset.
 - Recall@100: against vector search alone, the default changes it by −0.0001 (FiQA) to +0.008 (NFCorpus).
 - Smoke set, default fusion: keyword-heavy 0.954 (vector 0.954, keyword 1.000), meaning-heavy 1.000 (keyword 0.457), mixed 0.981 (vector 1.000). In the one keyword query that fails, "Tuyen", two documents name Lake Tuyen and only one is judged relevant; both vector and hybrid search rank the other one first.
-- Latency at depth 400 (warm, one thread): keyword search on FiQA (57,638 documents) has a p50 of 51.8 ms, and exact vector search 19.1 ms. FTS5 scores every match of the `OR` query before it sorts.
+- Latency at depth 400 (warm, one thread, before the changes below): keyword search on FiQA (57,638 documents) had a p50 of 51.8 ms, and exact vector search 19.1 ms. FTS5 scores every match of the `OR` query before it sorts.
+
+### Results of term pruning and rank order
+
+Report: `benchmarks/reports/keyword-pruning.md` (`KeywordPruningReport`): the v0.3.0 query, the new query with every term, and the new query with common terms left out, alternating per query on the same index, depth 100.
+
+| Dataset | v0.3.0 p50 (p95) | All terms, rank order | Common terms left out | nDCG@10 |
+|---|---|---|---|---|
+| SciFact | 5.5 ms (11.9) | 4.8 ms (11.6) | 1.8 ms (3.8) | 0.6683 in all three |
+| NFCorpus | 0.30 ms (3.3) | 0.36 ms (2.8) | 0.30 ms (1.2) | 0.3071 in all three |
+| FiQA | 49.4 ms (83.7) | 44.1 ms (83.8) | 16.6 ms (37.0) | 0.2342 in all three |
+
+- FiQA keyword search is 2.98 times faster at p50 and 2.26 times at p95; nDCG@10 is the same on all three datasets, and recall@100 changes by at most 0.0001.
 
 ## Consequences
 
@@ -82,8 +96,9 @@ FTS5 `bm25()` (from `fts5_aux.c`): `idf = ln((N - n + 0.5) / (n + 0.5))`, set to
 - Text and metadata commit together. A crash test covers this: after a crash between the WAL force and the records-table write, the replay restores both, and keyword search finds the text.
 - Records without text never match in keyword mode.
 - With a strong embedding model, hybrid search adds little to general relevance. Its use is queries with exact terms, such as codes and names. The best keyword weight depends on the embedding model, so applications with another model must measure it again.
-- Keyword search with many common query terms is slow on larger collections (51.8 ms on FiQA at depth 400). A typical FiQA query matches 56,891 of 57,638 documents, and FTS5 scores every match before it sorts; merging the FTS5 segments (`optimize`) does not change this (77.8 against 78.7 ms).
-- Tests: BM25 scores equal a hand-computed reference (FTS5 formula, 5 records); the index follows upserts, text changes, deletes, older versions, and the flush purge (FTS5 integrity check, and the indexed rows equal the records with text); a version-1 database is indexed when it opens; user text with FTS5 syntax is not an error; RRF scores equal hand-computed examples, with and without weights; a keyword weight of 0 gives the vector order.
+- A typical FiQA query matches 56,891 of 57,638 documents when its common terms stay; merging the FTS5 segments (`optimize`) does not change the cost (77.8 against 78.7 ms), but leaving out the common terms does (above).
+- A term whose case-folded form differs from the FTS5 form is not found in the vocabulary, so it stays in the query: a mismatch costs speed, never results.
+- Tests: BM25 scores equal a hand-computed reference (FTS5 formula, 5 records, no pruning); common terms are left out only when another term stays, and the counts are read again after a commit; the index follows upserts, text changes, deletes, older versions, and the flush purge (FTS5 integrity check, and the indexed rows equal the records with text); a version-1 database is indexed when it opens; user text with FTS5 syntax is not an error; RRF scores equal hand-computed examples, with and without weights; a keyword weight of 0 gives the vector order.
 
 ## Alternatives considered
 

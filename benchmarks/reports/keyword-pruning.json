@@ -1,0 +1,100 @@
+{
+  "title" : "Keyword search: common terms left out or kept",
+  "generated" : "2026-12-08T07:23:53.677778Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 4096,
+    "jvm_args" : [ "-Xmx4g", "--enable-native-access=ALL-UNNAMED" ]
+  },
+  "params" : {
+    "result depth" : 100,
+    "rounds per query and mode" : 3,
+    "tokenizer" : "FTS5 unicode61, diacritics removed"
+  },
+  "results" : [ {
+    "dataset" : "scifact",
+    "documents" : 5183,
+    "queries" : 300,
+    "pruning" : "COMMON_TERMS",
+    "nDCG@10" : 0.6683198508456754,
+    "recall@100" : 0.8858888888888888,
+    "p50 ms" : 1.7895,
+    "p95 ms" : 3.753416
+  }, {
+    "dataset" : "scifact",
+    "documents" : 5183,
+    "queries" : 300,
+    "pruning" : "NONE",
+    "nDCG@10" : 0.6683198508456754,
+    "recall@100" : 0.8858888888888888,
+    "p50 ms" : 4.762584,
+    "p95 ms" : 11.61875
+  }, {
+    "dataset" : "scifact",
+    "documents" : 5183,
+    "queries" : 300,
+    "pruning" : "v0.3.0 query",
+    "nDCG@10" : 0.6683198508456754,
+    "recall@100" : 0.8858888888888888,
+    "p50 ms" : 5.518375,
+    "p95 ms" : 11.852208
+  }, {
+    "dataset" : "nfcorpus",
+    "documents" : 3633,
+    "queries" : 323,
+    "pruning" : "COMMON_TERMS",
+    "nDCG@10" : 0.30717918329434873,
+    "recall@100" : 0.2330546814464668,
+    "p50 ms" : 0.296584,
+    "p95 ms" : 1.249
+  }, {
+    "dataset" : "nfcorpus",
+    "documents" : 3633,
+    "queries" : 323,
+    "pruning" : "NONE",
+    "nDCG@10" : 0.30717918329434873,
+    "recall@100" : 0.23314068075847233,
+    "p50 ms" : 0.364917,
+    "p95 ms" : 2.785708
+  }, {
+    "dataset" : "nfcorpus",
+    "documents" : 3633,
+    "queries" : 323,
+    "pruning" : "v0.3.0 query",
+    "nDCG@10" : 0.30717918329434873,
+    "recall@100" : 0.23314068075847233,
+    "p50 ms" : 0.296292,
+    "p95 ms" : 3.327084
+  }, {
+    "dataset" : "fiqa",
+    "documents" : 57638,
+    "queries" : 648,
+    "pruning" : "COMMON_TERMS",
+    "nDCG@10" : 0.23423966156708909,
+    "recall@100" : 0.5174658760306908,
+    "p50 ms" : 16.592458,
+    "p95 ms" : 37.015708
+  }, {
+    "dataset" : "fiqa",
+    "documents" : 57638,
+    "queries" : 648,
+    "pruning" : "NONE",
+    "nDCG@10" : 0.23423966156708909,
+    "recall@100" : 0.5174658760306908,
+    "p50 ms" : 44.120791,
+    "p95 ms" : 83.751542
+  }, {
+    "dataset" : "fiqa",
+    "documents" : 57638,
+    "queries" : 648,
+    "pruning" : "v0.3.0 query",
+    "nDCG@10" : 0.23423966156708909,
+    "recall@100" : 0.5174658760306908,
+    "p50 ms" : 49.373167,
+    "p95 ms" : 83.693375
+  } ],
+  "notes" : [ "COMMON_TERMS leaves out the query terms that are in at least half of the records, when another term stays (FTS5 gives them an IDF of 1e-6). NONE keeps every term. Both run on the same read-only connection, alternating per query; latency is the best of the rounds, so the page cache is warm.", "The term counts are cached per connection until the next commit." ]
+}

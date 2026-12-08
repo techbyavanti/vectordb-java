@@ -84,6 +84,7 @@ scripts/run.sh bench <Report> [args] [--docker]      # one report into benchmark
 | `ColdReadReport` | `--datasets sift-128-euclidean` (macOS) | Search with an empty page cache |
 | `AnnReport` | `--datasets sift-128-euclidean,glove-100-angular,fiqa-768-bge-base-en-v1.5` | HNSW recall against latency |
 | `FilterReport` | `--datasets sift-128-euclidean` | Filtered search strategies |
+| `KeywordPruningReport` | `--datasets scifact,nfcorpus,fiqa` | Keyword search speed and quality, v0.3.0 query against the current one |
 | `HybridReport` | `--datasets scifact,nfcorpus,fiqa,hybrid-smoke` | Vector, keyword, and hybrid quality |
 | `LoadTestReport` | `--server-jar vectordb-server/target/vectordb-server-<version>.jar --dataset fiqa` | HTTP throughput and latency (local only) |
 

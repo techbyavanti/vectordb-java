@@ -162,7 +162,7 @@ Acceptance:
 
 ### Phase 4: Performance of writes, keyword search, and search latency (v0.4.0)
 
-Status: in progress. Scope chosen by the owner on 2026-12-08 from the measured backlog costs. Item 1 done: compactions run in the background with carried deletes (ADR-0001 decision 10); on SIFT-1M the longest upsert wait fell from 380.8 s to 0.55 s (690 times), with the same recall (`benchmarks/reports/write-stall.md`).
+Status: in progress. Scope chosen by the owner on 2026-12-08 from the measured backlog costs. Item 1 done: compactions run in the background with carried deletes (ADR-0001 decision 10); on SIFT-1M the longest upsert wait fell from 380.8 s to 0.55 s (690 times), with the same recall (`benchmarks/reports/write-stall.md`). Item 2 done: keyword search leaves out terms in at least half of the records and sorts with `ORDER BY rank`; FiQA keyword p50 49.4 ms to 16.6 ms (2.98 times), with the same nDCG@10 on SciFact, NFCorpus, and FiQA (`benchmarks/reports/keyword-pruning.md`, ADR-0006).
 
 Work items:
 1. **Writes without a stall.** Build HNSW graphs and run compactions outside the writer lock, so that upserts continue during a graph build. Commit the result under the lock only. Measured cost in v0.3.0: writes stop during each build; writing SIFT-1M takes 256 s.
@@ -288,3 +288,4 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-08 | Phase 5 (web UI in React) added as the owner asked, to start after Phase 4. |
 | 2026-12-08 | Phase 4 item 1 done: background compaction (three phases, Lucene-style carried deletes, in-memory segment IDs, `Compaction.INLINE` for tests). SIFT-1M longest upsert wait 380.8 s inline against 0.55 s in the background. |
 | 2026-12-08 | `scripts/run.sh` tested with and without Docker (service, smoke test with an API key, benchmark, full build and tests). The Linux run found a background-merge bug: a record written again during a merge was bound to its old row. Merge commits now move a record only from the exact copied row (`RecordMove`); regression test added (lesson L26). |
+| 2026-12-08 | Phase 4 item 2 done: term pruning (schema version 3 with an `fts5vocab` table; counts cached per connection) and `ORDER BY rank`, which lets FTS5 sort before the join (lesson L27). FiQA keyword p50 2.98 times lower; nDCG@10 unchanged. |

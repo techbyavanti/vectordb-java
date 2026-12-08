@@ -87,7 +87,10 @@ final class SchemaMigrations {
               """
               INSERT INTO records_fts (rowid, text)
                 SELECT key, text FROM records WHERE text IS NOT NULL
-              """));
+              """),
+          // Version 3: the number of records that contain each term, for keyword search that leaves
+          // out terms in at least half of the records (ADR-0006). fts5vocab reads the FTS5 index.
+          List.of("CREATE VIRTUAL TABLE records_fts_vocab USING fts5vocab(records_fts, 'row')"));
 
   /** The schema version of this code, stored in {@code PRAGMA user_version}. */
   static final int VERSION = STEPS.size();
