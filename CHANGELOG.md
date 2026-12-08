@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+Phase 4 of `docs/plan.md`: performance of writes, keyword search, and search latency.
+
 ### Changed
 
 - Faster scans (ADR-0010): int8 scans multiply an 8-bit query and the codes as integers, and a Vector API path (used when the JVM starts with `--add-modules jdk.incubator.vector`) speeds up float32 and int8 scoring. Int8 exact search is now 1.33 to 1.38 times faster than float32 on warm data (it was 28% to 37% slower), with the same recall at the default rerank. Without rerank (`oversample = 0`), int8 recall@10 is 1.6 to 2.3 points lower. `scripts/run.sh` and the Docker image set the flag; without it, the JVM logs one message and uses scalar loops.
@@ -14,6 +18,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Added
 
 - `scripts/run.sh` for build, test, the service, benchmarks, and datasets, with or without Docker; `docs/runbook.md`.
+- `ScanKernelReport`, `WriteStallReport`, and `KeywordPruningReport`, which compare each change with the v0.3.0 behavior in the same run.
+
+### Known limitations
+
+- The Vector API is an incubator module: the JVM needs `--add-modules jdk.incubator.vector` for the fast loops, and prints a notice at start.
+- Int8 search without rerank (`oversample = 0`) has 1.6 to 2.3 points lower recall@10 than in v0.3.0.
+- One process owns a data directory; there is no replication.
 
 ## [0.3.0] - 2026-12-08
 

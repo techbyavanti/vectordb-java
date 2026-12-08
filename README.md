@@ -2,7 +2,7 @@
 
 A vector database in Java 25: durable collections, HNSW search, metadata filters, BM25 keyword search, and hybrid search, served over HTTP. The core library uses only JDK packages and the SQLite JDBC driver.
 
-Latest release: [v0.3.0](https://github.com/techbyavanti/vectordb-java/releases/tag/v0.3.0) ([changes](CHANGELOG.md)).
+Latest release: [v0.4.0](https://github.com/techbyavanti/vectordb-java/releases/tag/v0.4.0) ([changes](CHANGELOG.md)).
 
 ## Quick start
 
