@@ -103,7 +103,7 @@ FiQA-768 (BEIR FiQA corpus, BAAI/bge-base-en-v1.5, 768 dimensions, cosine, 57,63
 - GloVe is harder for the same graph settings: recall@10 is 0.885 at `efSearch = 80` and 0.931 at 160, and 0.95 needs about 320 (0.962, 5.5 times faster). With the default `efSearch = 100`, expect about 0.9 on data like GloVe. A larger `M` for such data is not measured yet (backlog).
 - FiQA-768: 0.977 at `efSearch = 40` (13.0 times faster), 0.991 at 80 (8.0 times). At 768 dimensions one vector costs 6 times more than at 128, so the speedup falls faster with `efSearch` than on SIFT.
 - Rows without graphs set a latency floor. On SIFT, the 40,000 such rows cost about 1.3 ms (a linear estimate from the exact p50), most of the 1.54 ms at `efSearch = 10`.
-- Build time: writing SIFT-1M took 256 s and GloVe 414 s, most of it in graph builds; FiQA-768 took 32.1 s with graphs and 1.3 s without. Writes wait during each build, because compaction holds the writer lock.
+- Build time: writing SIFT-1M took 256 s and GloVe 414 s, most of it in graph builds; FiQA-768 took 32.1 s with graphs and 1.3 s without. In these runs, compactions ran inline, so writes waited during each build; compactions now run in the background (ADR-0001 decision 10).
 - Graph size (level 0): 126.7 MB for SIFT (132 bytes per row in graphs) against 512 MB of float32 vectors; 147.8 MB for GloVe; 7.6 MB for FiQA-768 against 177 MB of vectors.
 - These latencies are lower than an earlier SIFT run on the same code (exact 65.8 ms) because the machine had less other load. Only ratios within one run are compared (lesson L20).
 
@@ -125,10 +125,10 @@ Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, 
 
 ## Consequences
 
-- Each segment stores its own graph. Compaction builds a new graph for the new segment, and the build time adds to the compaction time. Compaction holds the writer lock, so writes wait during a graph build.
+- Each segment stores its own graph. Compaction builds a new graph for the new segment, and the build time adds to the compaction time. A background compaction builds it without the writer lock, so writes go on during the build (ADR-0001 decision 10).
 - A search visits every segment: graph segments with HNSW, and small segments and the memtable exactly. The number of small segments therefore sets a floor on latency.
 - Graph size: level 0 uses `4 * (1 + 2 * M)` bytes per row (132 bytes for `M = 16`), plus a small part for upper levels.
-- Next steps, by measured cost: graphs for the small segments or fewer of them (the latency floor), and a faster or concurrent build (the write stall). Both are in the backlog.
+- Next step (plan Phase 4 item 3): graphs for the small segments, or fewer of them (the latency floor). Background compaction (ADR-0001 decision 10) removed the write stall of graph builds.
 - Tests: recall of the graph against exact search for all three metrics; deleted rows are never returned; the graph is the same for the same seed; neighbor counts stay within limits; the stored graph equals the built graph; a changed byte in the graph section is detected.
 
 ## Alternatives considered

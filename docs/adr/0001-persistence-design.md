@@ -9,7 +9,7 @@ The store holds vectors, metadata, and optional text. It must survive crashes. I
 
 ## Open-source designs compared
 
-Sources read on GitHub on 2026-12-05: LevelDB `doc/log_format.md` and `doc/impl.md`; RocksDB `db/log_format.h`; Lucene `SegmentInfos`, `Lucene90LiveDocsFormat`, `IndexFileDeleter`, and `TieredMergePolicy`. For the durability modes, read on 2026-12-07: the Elasticsearch translog settings, the PostgreSQL "Asynchronous Commit" chapter, the RocksDB WAL recovery modes, OpenJDK JDK-8080589, and the SQLite `fullfsync` pragma.
+Sources read on GitHub on 2026-12-05: LevelDB `doc/log_format.md` and `doc/impl.md`; RocksDB `db/log_format.h`; Lucene `SegmentInfos`, `Lucene90LiveDocsFormat`, `IndexFileDeleter`, and `TieredMergePolicy`. For the durability modes, read on 2026-12-07: the Elasticsearch translog settings, the PostgreSQL "Asynchronous Commit" chapter, the RocksDB WAL recovery modes, OpenJDK JDK-8080589, and the SQLite `fullfsync` pragma. For background compaction, read on 2026-12-08: Lucene `IndexWriter` (`mergingSegments`, `commitMergedDeletesAndUpdates`).
 
 | Problem | LevelDB / RocksDB | Lucene | This project |
 |---|---|---|---|
@@ -22,6 +22,7 @@ Sources read on GitHub on 2026-12-05: LevelDB `doc/log_format.md` and `doc/impl.
 | Deletes in immutable files | Tombstone entries, removed at compaction. | Live-docs bitset per segment in `_N_G.liv`. A new delete writes generation G+1. The commit names the live generation. | Same as Lucene: deleted-rows bitset in `seg_N.del_G`. |
 | File removal | `RemoveObsoleteFiles` after compaction and recovery. | `IndexFileDeleter` counts references per file. A file is deleted when no commit or open reader uses it. | Reference count per file, held by snapshots. Recovery deletes files that the manifest does not list. |
 | Compaction | Leveled (RocksDB also offers universal, which is size-tiered). | `TieredMergePolicy`: about 8 segments per tier, 16 MB floor size, merges segments with more than 20% deleted rows sooner. | Size-tiered, after Lucene: about 8 segments of similar size per tier, and a segment with more than 20% deleted rows is selected earlier. |
+| Merges during writes | Background compaction threads. | Merge threads (`ConcurrentMergeScheduler`). A merging segment is in `mergingSegments`, so no other merge selects it. Deletes made during the merge are carried into the merged segment through document maps (`commitMergedDeletesAndUpdates`). | Same as Lucene: one merge thread; merging segments are excluded from selection; deletes made during the merge are carried through row maps. |
 
 Durability modes:
 
@@ -82,7 +83,7 @@ Sync on macOS: a plain `fsync` does not flush the drive cache. Since JDK 9, `Fil
    - Segment files are mapped read-only with `FileChannel.map` into a `MemorySegment` (Foreign Function and Memory API), as Lucene `MMapDirectory` does. One mapping can be larger than 2 GiB, so no chunking is needed. Scoring from the mapping costs the same as scoring a heap array (`benchmarks/reports/segment-scan.md`).
    - Search scores each segment in place. Tombstones and filters are applied as masks. Vectors are not copied.
 9. **Concurrency**
-   - One writer at a time per collection: a writer lock serializes writes, flushes, compactions, and every use of the SQLite connection.
+   - One writer at a time per collection: a writer lock serializes writes, flushes, the plan and commit of each compaction (decision 10), and every use of the writer's SQLite connection. Keyword search uses separate read-only connections (ADR-0006).
    - A search does not take the writer lock. It takes a short read lock to score the memtable (at most `memtableLimit` IDs) and to acquire the current snapshot. A snapshot is immutable: the segment list, with the deleted rows and the pending tombstones of each segment.
    - A writer changes the memtable and publishes a new snapshot under the matching write lock. So the memtable and the pending tombstones that a search sees always match: a search never sees both the old and the new version of an ID.
    - The memtable is frozen during a flush because only the writer changes it, and the writer holds its lock for the whole flush. Searches go on with the old snapshot until the commit publishes the new one.
@@ -91,8 +92,11 @@ Sync on macOS: a plain `fsync` does not flush the drive cache. Since JDK 9, `Fil
     - Size-tiered, after Lucene `TieredMergePolicy`. The live rows of a segment (rows minus deleted rows) set its tier. Tier 0 holds segments below `floor * 8` live rows, and each next tier is 8 times larger. The floor is the memtable limit; a smaller segment counts as floor size.
     - When a tier holds 8 segments (`segmentsPerTier`) or more, its 8 smallest segments merge into one. The lowest such tier goes first. So a large segment is not rewritten with small flushes.
     - Otherwise, a segment with more than 20% deleted rows is rewritten alone, without its deleted rows.
-    - Compaction runs after each flush until no merge is due, and on request.
-    - Compaction writes one new segment without the committed deleted rows, forces it and the directory, then commits the manifest: new segment, removed inputs, and moved record locations. After the commit, the input files are deleted.
+    - A flush that makes a merge due starts it. `compact()` runs every due merge before it returns.
+    - A merge has three phases. (1) Under the writer lock: select segments that no running merge uses, keep their views (with their committed deleted rows at that moment), and reserve a segment ID in memory. (2) Without a lock (`Compaction.BACKGROUND`, the default, on one merge thread): copy the live rows, build the graph, write and force the new segment, and keep a map from input rows to new rows. (3) Under the writer lock: map the input rows deleted since phase 1 to new rows and write them as generation 1 of the new segment's deleted rows, force the directory, then commit the manifest: new segment, removed inputs, and moved record locations. After the commit, the input files are deleted. With `Compaction.INLINE`, the flush runs all three phases under the writer lock; tests use it for a deterministic layout.
+    - Writes, flushes, and searches go on during phase 2. A record that was updated and flushed during the merge keeps its newer location: the location update of the commit moves a record only when its stored version is not newer than the copied row.
+    - Segment IDs are reserved in memory, so a merge can commit an ID below the manifest's next ID. The manifest refuses only an ID that is live. An ID that never commits leaves only a file, and recovery deletes files that the manifest does not list.
+    - `close()` cancels a running merge (the graph build checks a flag every 1,024 nodes) and does not commit it. A failed background merge makes the collection unusable until it is opened again, as a failed drain does.
     - A row with a pending tombstone (decision 2) is copied. Its records-table location moves with it, so the pending tombstone is rebuilt on the new row. If it were dropped instead, its ID would point to a removed segment, and the manifest commit refuses that.
     - Segments that are not selected are not rewritten. A test counts the files written.
 11. **Recovery**
