@@ -10,7 +10,7 @@ rerank, and is 2.7 times faster when the vectors are read from disk. Durability 
 or per interval (background sync every 200 ms). Large segments have an HNSW graph (recall@10
 0.96 at 18 times faster than exact on SIFT-1M). Filtered search chooses an exact scan or an in-graph
 filter for each segment. Keyword search uses one FTS5 index (BM25), and hybrid search fuses both lists
-with weighted Reciprocal Rank Fusion. The HTTP service (`vectordb-server`, Phase 3) serves collections with an API key, OpenAPI, and Docker; the `v0.3.0` release is next. See `docs/plan.md`.
+with weighted Reciprocal Rank Fusion. The HTTP service (`vectordb-server`, Phase 3) serves collections with an API key, OpenAPI, and Docker; released as `v0.3.0` (see `CHANGELOG.md`). See `docs/plan.md`.
 
 ## Modules
 
@@ -40,7 +40,7 @@ mvn spotless:apply     # format the code (Google Java Style)
 ```bash
 docker compose up -d --build --wait        # http://localhost:8080, data in the volume vectordb-data
 # or without Docker:
-java -jar vectordb-server/target/vectordb-server-0.1.0-SNAPSHOT.jar   # data in ./data/collections
+java -jar vectordb-server/target/vectordb-server-0.3.0.jar   # data in ./data/collections
 ```
 
 Set `VECTORDB_API_KEY` to require the header `X-API-Key` on `/v1/**`. API documentation: `/swagger-ui.html` and `/v3/api-docs`. Health: `/actuator/health/liveness` and `/actuator/health/readiness`.
@@ -55,6 +55,17 @@ curl localhost:8080/v1/collections/docs/search -H 'Content-Type: application/jso
 ```
 
 Errors are RFC 9457 Problem Details with a `code` field, for example `collection_not_found`.
+
+| Setting (environment variable) | Default | Meaning |
+|---|---|---|
+| `vectordb.data-dir` (`VECTORDB_DATA_DIR`) | `./data/collections` (`/var/lib/vectordb` in Docker) | One directory per collection. One process owns it. |
+| `vectordb.security.api-key` (`VECTORDB_API_KEY`) | empty: no authentication | Key for the `X-API-Key` header on `/v1/**` |
+| `vectordb.durability` | `REQUEST` | `INTERVAL` forces the WAL every 200 ms instead of on each write (ADR-0001) |
+| `vectordb.limits.max-request-bytes` | 33554432 (32 MiB) | Largest request body (413 above it) |
+| `vectordb.limits.max-batch` | 1000 | Most records per upsert and IDs per delete |
+| `vectordb.limits.max-k` | 1000 | Largest `k` of a search |
+
+Run the JAR with `--enable-native-access=ALL-UNNAMED` (the SQLite driver loads a native library); the JAR manifest also sets it.
 
 ## Datasets and benchmarks
 
@@ -108,7 +119,7 @@ java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchma
 
 # HTTP load test: starts the server JAR, loads FiQA, searches in each mode with 1 to 64 clients
 java -Xmx4g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.LoadTestReport \
-    --server-jar vectordb-server/target/vectordb-server-0.1.0-SNAPSHOT.jar --dataset fiqa
+    --server-jar vectordb-server/target/vectordb-server-0.3.0.jar --dataset fiqa
 
 # Check the Java metrics against pytrec_eval on BEIR SciFact
 .venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact
@@ -123,4 +134,4 @@ java -Xmx4g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.LoadTest
 
 ## License
 
-MIT (see `LICENSE` when added).
+MIT. See `LICENSE`.

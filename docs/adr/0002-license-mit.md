@@ -11,5 +11,5 @@ The project uses the MIT License.
 
 - Anyone may use, copy, modify, and distribute the code. The license text must stay with copies.
 - MIT does not include an express patent grant. Apache 2.0 does. Change to Apache 2.0 only if patent grants matter for the project.
-- The copyright holder name in `LICENSE` is a placeholder until the owner confirms it.
+- The copyright holder in `LICENSE` is `techbyavanti`.
 - Code reused from other projects must have a compatible license. Check each source before reuse.

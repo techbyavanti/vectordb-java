@@ -1,0 +1,25 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version can change the API.
+
+## [0.3.0] - 2026-12-08
+
+The first release. It contains Phases 0 to 3 of `docs/plan.md`.
+
+### Added
+
+- **Durable collections** (`DurableCollection`, ADR-0001): write-ahead log with CRC32C framing and group commit, SQLite records table and manifest (ADR-0003), memory-mapped immutable segments, tombstone generations, size-tiered compaction, crash recovery tested at six crash points, and searches during writes on reference-counted snapshots.
+- **Durability per request or per interval** (background sync every 200 ms).
+- **Int8 storage** with float32 rerank (ADR-0005): 4 times less scan data; 2.7 to 2.8 times faster when the vectors are read from disk.
+- **HNSW graph per large segment** (ADR-0004): recall@10 0.961 at 18.5 times faster than exact search on SIFT-1M.
+- **Filtered search** with an AUTO strategy: exact scan below 3% sampled selectivity, in-graph filtering above it.
+- **Keyword search** (one FTS5 index, BM25) on a pool of read-only connections, and **hybrid search** with weighted Reciprocal Rank Fusion (ADR-0006). Defaults (k = 10, keyword weight 0.4) set by BEIR SciFact, NFCorpus, and FiQA.
+- **HTTP service** `vectordb-server` (ADR-0009): Spring Boot 4.2, collections, records, search in three modes with JSON filters, RFC 9457 errors with stable codes, API key, request limits, OpenAPI, health probes, graceful shutdown.
+- **Docker image** (non-root, health check) and a compose file with a data volume.
+- **Evaluation and benchmarks**: dataset loaders, ranking metrics checked against `pytrec_eval`, JMH benchmarks, and reports under `benchmarks/reports/` (exact baseline, quantization, cold reads, write throughput, HNSW, filtered search, hybrid search, HTTP load test).
+
+### Known limitations
+
+- Keyword search with many common words is slow on large collections (about 107 ms per query on FiQA), because FTS5 scores every match.
+- Graph builds stop writes while they run (256 s to write SIFT-1M).
+- One process owns a data directory; there is no replication.

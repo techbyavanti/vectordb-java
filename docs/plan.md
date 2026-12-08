@@ -142,7 +142,7 @@ Acceptance:
 
 ### Phase 3: Service, release, and documentation (closes G6)
 
-Status: in progress. Items 1 to 8 done; item 9 (release `v0.3.0`) waits for the owner. The HTTP API is in ADR-0009 (Qdrant, Chroma, and Weaviate compared): Spring Boot 4.2.0, `/v1/collections/...` with create, list, describe, delete, upsert, get, delete records, search (`vector`, `keyword`, `hybrid`, Chroma-style filters), flush, and compact; Problem Details with 16 error codes; API key in `X-API-Key`; limits on body size, batch size, and `k`; OpenAPI at `/v3/api-docs` and `/swagger-ui.html`. Docker: multi-stage image, non-root user, health check, compose file with a data volume; CI builds the image and waits for the health check. Load test on BEIR FiQA (`benchmarks/reports/load-test.md`): vector search 221 QPS at 16 clients, keyword 51 QPS, hybrid 45 QPS; virtual threads gave no gain and stay off. The load test found that keyword search was serialized by the writer lock; it now runs on read-only connections (ADR-0006, lesson L25). "Rebuild index" is not an endpoint: graphs are built at flush and compaction, and the HNSW settings are fixed per service.
+Status: done (2026-12-08). All work items and acceptance checks pass; released as `v0.3.0`. The HTTP API is in ADR-0009 (Qdrant, Chroma, and Weaviate compared): Spring Boot 4.2.0, `/v1/collections/...` with create, list, describe, delete, upsert, get, delete records, search (`vector`, `keyword`, `hybrid`, Chroma-style filters), flush, and compact; Problem Details with 16 error codes; API key in `X-API-Key`; limits on body size, batch size, and `k`; OpenAPI at `/v3/api-docs` and `/swagger-ui.html`. Docker: multi-stage image, non-root user, health check, compose file with a data volume; CI builds the image and waits for the health check. Load test on BEIR FiQA (`benchmarks/reports/load-test.md`): vector search 221 QPS at 16 clients, keyword 51 QPS, hybrid 45 QPS; virtual threads gave no gain and stay off. The load test found that keyword search was serialized by the writer lock; it now runs on read-only connections (ADR-0006, lesson L25). "Rebuild index" is not an endpoint: graphs are built at flush and compaction, and the HNSW settings are fixed per service.
 
 Work items:
 1. **Spring Boot application** (`vectordb-server` module) on Java 25 with Spring Web MVC, following the Spring Boot rules in `docs/engineering-standards.md`.
@@ -212,9 +212,7 @@ Each proposal keeps its ID after a decision. Accepted proposals are folded into 
 
 ## 9. Open Items
 
-- Copyright holder name in `LICENSE`. The `LICENSE` file is not added yet.
 - Phase 0 latency numbers come from JDK 26 on the development machine. CI on JDK 25 confirms the build and tests, not latency.
-- Default int8 rerank oversample factor (Phase 1, by measurement).
 
 ## 10. Change log
 
@@ -251,3 +249,4 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-07 | ANN results (item 6): SIFT-1M, GloVe-100, and FiQA-768 in one run (`hnsw.md`, `hnsw-768.md`). GloVe needs `efSearch` 320 for recall@10 0.96. FiQA-768 has no graphs with the default `minRows` (segments of 10,000 rows), so it was also measured with `minRows` 5,000. Phase 2 done: all acceptance checks pass. |
 | 2026-12-07 | Code-quality pass (open-closed principle, single responsibility). Option types moved out of `DurableCollection` into their own files (`CollectionOptions`, `HnswOptions`, `FusionOptions`, `VectorStorage`, `Durability`, `FilterStrategy`). `Metric` carries its behavior (`prepare`, `isDistance`); no metric checks are left in the core. Each filter strategy is a `GraphFilter` class held by its enum constant; segment search is in `SegmentSearch`, segment writes for flush and compaction in `NewSegment`, schema migrations in `SchemaMigrations` (version = number of migrations). `DurableCollection` went from 1,794 to about 1,090 lines. `Hit` now copies its metadata; every public type states its thread safety. Rules added to `docs/engineering-standards.md` and `CLAUDE.md`. |
 | 2026-12-07 | Phase 3 items 1 to 8: `vectordb-server` (Spring Boot 4.2.0; the parent POM imports its BOM, so JUnit is now Jupiter 6), ADR-0009 (HTTP API), Docker and compose, CI image job, load test. Core additions: `DurableCollection.openExisting`, numeric equality and `atLeast`/`atMost` in `Filters`, and keyword search on a pool of read-only connections (`KeywordReader`), which the load test showed was needed (lessons L24, L25). |
+| 2026-12-08 | Release preparation for `v0.3.0`: `LICENSE` (MIT, copyright `techbyavanti`, chosen by the owner), `CHANGELOG.md`, and a configuration table in the README. CI on GitHub passed both jobs (build and tests on JDK 25; Docker image with health check). |
