@@ -1,0 +1,79 @@
+{
+  "title" : "Scan loops: scalar and Vector API, float32 and int8, round-robin",
+  "generated" : "2026-12-08T21:30:43.995334Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 6144,
+    "jvm_args" : [ "-Xmx6g", "--enable-native-access=ALL-UNNAMED", "--add-modules=jdk.incubator.vector" ]
+  },
+  "params" : {
+    "rows" : 100000,
+    "rounds" : 200,
+    "warm-up rounds" : 50
+  },
+  "results" : [ {
+    "dim" : 128,
+    "variant" : "float32 SCALAR",
+    "median ms" : 6.113292,
+    "p90 ms" : 6.143583
+  }, {
+    "dim" : 128,
+    "variant" : "int8 SCALAR",
+    "median ms" : 4.484791,
+    "p90 ms" : 4.531792
+  }, {
+    "dim" : 128,
+    "variant" : "float32 VECTORIZED",
+    "median ms" : 2.829166,
+    "p90 ms" : 3.019084
+  }, {
+    "dim" : 128,
+    "variant" : "int8 VECTORIZED",
+    "median ms" : 1.958208,
+    "p90 ms" : 1.972584
+  }, {
+    "dim" : 128,
+    "variant" : "float32 v0.3.0",
+    "median ms" : 5.97475,
+    "p90 ms" : 6.020583
+  }, {
+    "dim" : 128,
+    "variant" : "int8 v0.3.0",
+    "median ms" : 7.602875,
+    "p90 ms" : 7.646209
+  }, {
+    "dim" : 768,
+    "variant" : "float32 SCALAR",
+    "median ms" : 64.812375,
+    "p90 ms" : 67.148542
+  }, {
+    "dim" : 768,
+    "variant" : "int8 SCALAR",
+    "median ms" : 32.462417,
+    "p90 ms" : 33.303584
+  }, {
+    "dim" : 768,
+    "variant" : "float32 VECTORIZED",
+    "median ms" : 18.296583,
+    "p90 ms" : 19.449541
+  }, {
+    "dim" : 768,
+    "variant" : "int8 VECTORIZED",
+    "median ms" : 11.505041,
+    "p90 ms" : 11.821875
+  }, {
+    "dim" : 768,
+    "variant" : "float32 v0.3.0",
+    "median ms" : 64.230666,
+    "p90 ms" : 68.604417
+  }, {
+    "dim" : 768,
+    "variant" : "int8 v0.3.0",
+    "median ms" : 71.758208,
+    "p90 ms" : 73.886708
+  } ],
+  "notes" : [ "Each round runs every variant of one dimension once, in a fixed order, so load changes during the run affect all variants alike (lesson L30). One call scores all rows against one query (dot product). Vectors are random Gaussian, in memory-mapped segment files in the page cache.", "v0.3.0 rows: the loops of v0.3.0 over off-heap copies of the same data; they do not use a kernel set.", "dim 128, SCALAR: int8 is 1.36 times faster than float32; 1.70 times faster than the v0.3.0 int8 loop.", "dim 128, VECTORIZED: int8 is 1.44 times faster than float32; 3.88 times faster than the v0.3.0 int8 loop.", "dim 128: vectorized float32 is 2.16 times faster than scalar float32; scalar float32 takes 1.02 times the time of the v0.3.0 float32 loop.", "dim 768, SCALAR: int8 is 2.00 times faster than float32; 2.21 times faster than the v0.3.0 int8 loop.", "dim 768, VECTORIZED: int8 is 1.59 times faster than float32; 6.24 times faster than the v0.3.0 int8 loop.", "dim 768: vectorized float32 is 3.54 times faster than scalar float32; scalar float32 takes 1.01 times the time of the v0.3.0 float32 loop." ]
+}

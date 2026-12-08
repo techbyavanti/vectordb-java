@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Changed
 
+- Faster scans (ADR-0010): int8 scans multiply an 8-bit query and the codes as integers, and a Vector API path (used when the JVM starts with `--add-modules jdk.incubator.vector`) speeds up float32 and int8 scoring. Int8 exact search is now 1.33 to 1.38 times faster than float32 on warm data (it was 28% to 37% slower), with the same recall at the default rerank. Without rerank (`oversample = 0`), int8 recall@10 is 1.6 to 2.3 points lower. `scripts/run.sh` and the Docker image set the flag; without it, the JVM logs one message and uses scalar loops.
 - Keyword search leaves out terms that are in at least half of the records (their BM25 weight is near zero) and lets FTS5 sort the matches: FiQA keyword search is 2.98 times faster at p50, with the same nDCG@10. Schema version 3 adds an `fts5vocab` table; older databases are migrated when they open.
 - Flushes no longer build HNSW graphs; the merge thread gives every segment of at least `minRows` rows a graph, and the default `minRows` is now 5,000 (was 20,000). On SIFT-1M, search at recall@10 0.961 is 2.6 times faster (0.71 ms p50); collections the size of BEIR FiQA now have graphs.
 - Compactions run in the background by default (`Compaction.BACKGROUND`): writes go on while a merge builds its graph. On SIFT-1M the longest upsert wait fell from 380.8 s to 0.55 s. `Compaction.INLINE` keeps the old behavior.

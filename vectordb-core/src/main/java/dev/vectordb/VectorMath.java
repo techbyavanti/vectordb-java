@@ -1,7 +1,14 @@
 package dev.vectordb;
 
-/** Vector arithmetic on flat row-major matrices. No allocation in the scoring loop. */
+import dev.vectordb.vectorization.VectorKernels;
+
+/**
+ * Vector arithmetic on flat row-major matrices. The dot products run in {@link VectorKernels#best}
+ * (ADR-0010). No allocation in the scoring loop.
+ */
 final class VectorMath {
+
+  private static final VectorKernels KERNELS = VectorKernels.best();
 
   private VectorMath() {}
 
@@ -21,11 +28,7 @@ final class VectorMath {
   }
 
   static float dot(float[] a, float[] b) {
-    float s = 0f;
-    for (int i = 0; i < a.length; i++) {
-      s += a[i] * b[i];
-    }
-    return s;
+    return KERNELS.dot(a, 0, b, 0, a.length);
   }
 
   /**
@@ -48,11 +51,7 @@ final class VectorMath {
     boolean distance = metric.isDistance();
     for (int i = 0; i < count; i++) {
       int row = startRow + i;
-      int base = row * dim;
-      float d = 0f;
-      for (int j = 0; j < dim; j++) {
-        d += query[j] * matrix[base + j];
-      }
+      float d = KERNELS.dot(query, 0, matrix, row * dim, dim);
       out[i] = distance ? -(sqNorms[row] - 2f * d + queryNormSq) : d;
     }
   }

@@ -21,7 +21,8 @@ import java.util.Random;
  * per request and per interval (plan Phase 1 item 1, ADR-0001 decision 1).
  *
  * <pre>
- * java -Xmx4g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+ * java -Xmx4g --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+ *     -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.WriteThroughputReport --records 20000 --dim 128
  * </pre>
  *

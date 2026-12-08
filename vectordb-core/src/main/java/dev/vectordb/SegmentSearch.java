@@ -3,6 +3,7 @@ package dev.vectordb;
 import dev.vectordb.index.HnswGraph;
 import dev.vectordb.index.HnswSearcher;
 import dev.vectordb.index.QueryScorer;
+import dev.vectordb.storage.Int8Query;
 import dev.vectordb.storage.MetadataCodec;
 import dev.vectordb.storage.Segment;
 import java.io.IOException;
@@ -125,7 +126,7 @@ final class SegmentSearch {
   private void scan(SegmentView v, PriorityQueue<Candidate> pool, float[] block)
       throws IOException {
     Segment seg = v.segment();
-    float[] prepared = int8 && seg.hasCodes() ? seg.prepareInt8(query) : null;
+    Int8Query prepared = int8 && seg.hasCodes() ? seg.prepareInt8(query) : null;
     int rows = seg.rows();
     for (int start = 0; start < rows; start += block.length) {
       int n = Math.min(block.length, rows - start);

@@ -6,6 +6,7 @@ import dev.vectordb.index.OnHeapHnswGraph;
 import dev.vectordb.storage.Manifest;
 import dev.vectordb.storage.Segment;
 import dev.vectordb.storage.SegmentWriter;
+import dev.vectordb.vectorization.VectorKernels;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -19,6 +20,8 @@ import org.jspecify.annotations.Nullable;
  * enough (ADR-0004) and writes the file. Not thread-safe: the writer owns it.
  */
 final class NewSegment {
+
+  private static final VectorKernels KERNELS = VectorKernels.best();
 
   private final long id;
   private final int dim;
@@ -120,19 +123,10 @@ final class NewSegment {
   }
 
   private float dot(int a, int b) {
-    float s = 0f;
-    for (int j = 0, ai = a * dim, bi = b * dim; j < dim; j++) {
-      s += vectors[ai + j] * vectors[bi + j];
-    }
-    return s;
+    return KERNELS.dot(vectors, a * dim, vectors, b * dim, dim);
   }
 
   private float negativeSquaredDistance(int a, int b) {
-    float s = 0f;
-    for (int j = 0, ai = a * dim, bi = b * dim; j < dim; j++) {
-      float d = vectors[ai + j] - vectors[bi + j];
-      s += d * d;
-    }
-    return -s;
+    return -KERNELS.squareDistance(vectors, a * dim, vectors, b * dim, dim);
   }
 }

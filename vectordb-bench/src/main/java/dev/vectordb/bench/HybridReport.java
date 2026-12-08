@@ -36,7 +36,8 @@ import org.jspecify.annotations.Nullable;
  * and of the candidates per list. Embeddings come from {@code scripts/eval/embed_beir.py}.
  *
  * <pre>
- * java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+ * java -Xmx8g --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+ *     -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.HybridReport --datasets scifact,nfcorpus,fiqa
  * </pre>
  *

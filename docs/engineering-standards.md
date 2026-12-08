@@ -75,6 +75,7 @@ The build must have zero compiler, Error Prone, and Maven warnings. The compiler
 2. Do not use boxed types, streams, or lambdas in the inner loop.
 3. Use flat primitive arrays or memory-mapped buffers. Do not use `float[][]` for vector storage.
 4. Prove each optimization with a JMH benchmark (`vectordb-bench`). Record the result under `benchmarks/reports/`.
+5. Put each vector inner loop (dot product, distance, int8 codes) in `VectorKernels` (ADR-0010), with a scalar version and a Vector API version. Only `PanamaKernels` may import `jdk.incubator.vector`; ArchUnit checks this **[build]**. A test compares both versions with a reference.
 
 ### Javadoc
 

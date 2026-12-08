@@ -1,6 +1,8 @@
 package dev.vectordb.storage;
 
 import dev.vectordb.index.HnswGraph;
+import dev.vectordb.vectorization.ByteQuery;
+import dev.vectordb.vectorization.VectorKernels;
 import java.io.Closeable;
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -10,6 +12,7 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Objects;
 import java.util.zip.CRC32C;
 import org.jspecify.annotations.Nullable;
 
@@ -18,7 +21,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>The file is mapped with the Foreign Function and Memory API ({@link MemorySegment}), as
  * Lucene's {@code MMapDirectory} does, so one mapping can be larger than 2 GiB. Vectors are scored
- * in place; they are not copied to the heap.
+ * in place; they are not copied to the heap. The inner loops are the segment's {@link
+ * VectorKernels} (ADR-0010): float32 dot products, and integer dot products of the int8 codes with
+ * an 8-bit query.
  *
  * <p>{@link #open} checks the header, the footer, and the checksum of the whole file.
  *
@@ -31,6 +36,7 @@ public final class Segment implements Closeable {
   private static final long CHECKSUM_CHUNK = 1L << 30;
 
   private final long id;
+  private final VectorKernels kernels;
   private final Arena arena;
   private final MemorySegment data;
   private final int dim;
@@ -47,8 +53,9 @@ public final class Segment implements Closeable {
   private final float[] step;
   private @Nullable HnswGraph graph;
 
-  private Segment(long id, Arena arena, MemorySegment data) {
+  private Segment(long id, Arena arena, MemorySegment data, VectorKernels kernels) {
     this.id = id;
+    this.kernels = kernels;
     this.arena = arena;
     this.data = data;
     this.dim = data.get(SegmentFormat.INT, SegmentFormat.H_DIM);
@@ -76,9 +83,20 @@ public final class Segment implements Closeable {
    * @param expectedId the segment ID the manifest lists for this file
    * @throws CorruptFileException if the header, footer, or checksum is wrong
    */
+  public static Segment open(Path file, long expectedId) throws IOException {
+    return open(file, expectedId, VectorKernels.best());
+  }
+
+  /**
+   * Maps and checks a segment file, and scores it with {@code kernels} (benchmarks compare them).
+   *
+   * @param expectedId the segment ID the manifest lists for this file
+   * @throws CorruptFileException if the header, footer, or checksum is wrong
+   */
   // The arena outlives this method: the returned Segment owns it and closes it in close().
   @SuppressWarnings("MustBeClosedChecker")
-  public static Segment open(Path file, long expectedId) throws IOException {
+  public static Segment open(Path file, long expectedId, VectorKernels kernels) throws IOException {
+    Objects.requireNonNull(kernels, "kernels");
     Arena arena = Arena.ofShared();
     try (FileChannel ch = FileChannel.open(file, StandardOpenOption.READ)) {
       long size = ch.size();
@@ -87,7 +105,7 @@ public final class Segment implements Closeable {
       }
       MemorySegment data = ch.map(FileChannel.MapMode.READ_ONLY, 0, size, arena);
       check(file, data, expectedId);
-      Segment s = new Segment(expectedId, arena, data);
+      Segment s = new Segment(expectedId, arena, data, kernels);
       long graphOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_GRAPH);
       if (graphOffset != 0) {
         long footer = data.get(SegmentFormat.LONG, SegmentFormat.H_FOOTER);
@@ -179,11 +197,7 @@ public final class Segment implements Closeable {
 
   /** Score of one row, as {@link #scoreRows} computes it. For graph traversal. */
   public float score(float[] query, float queryNormSq, boolean l2, int row) {
-    long off = SegmentFormat.DATA_ALIGN + 4L * row * dim;
-    float d = 0f;
-    for (int j = 0; j < dim; j++) {
-      d += query[j] * data.get(SegmentFormat.FLOAT, off + 4L * j);
-    }
+    float d = kernels.dot(query, data, SegmentFormat.DATA_ALIGN + 4L * row * dim, dim);
     if (!l2) {
       return d;
     }
@@ -208,11 +222,7 @@ public final class Segment implements Closeable {
       float[] query, float queryNormSq, boolean l2, int startRow, int count, float[] out) {
     long base = SegmentFormat.DATA_ALIGN + 4L * startRow * dim;
     for (int i = 0; i < count; i++) {
-      float d = 0f;
-      long off = base + 4L * i * dim;
-      for (int j = 0; j < dim; j++) {
-        d += query[j] * data.get(SegmentFormat.FLOAT, off + 4L * j);
-      }
+      float d = kernels.dot(query, data, base + 4L * i * dim, dim);
       if (l2) {
         float norm = data.get(SegmentFormat.FLOAT, normsOffset + 4L * (startRow + i));
         out[i] = -(norm - 2f * d + queryNormSq);
@@ -233,43 +243,41 @@ public final class Segment implements Closeable {
   }
 
   /**
-   * Prepares {@code query} for {@link #scoreRowsInt8}. Decoding is folded into the query: for
-   * {@code x_j = lo_j + code_j * step_j}, the dot product is {@code sum(q_j * lo_j) + sum((q_j *
-   * step_j) * code_j)}.
-   *
-   * @return {@code dim} weights {@code q_j * step_j}, then the constant {@code sum(q_j * lo_j)}
+   * Prepares {@code query} for {@link #scoreRowsInt8} (ADR-0005, ADR-0010). Decoding is folded into
+   * the query: for {@code x_j = lo_j + code_j * step_j}, the dot product is {@code sum(q_j * lo_j)
+   * + sum((q_j * step_j) * code_j)}. The weights {@code q_j * step_j} are then quantized to signed
+   * bytes with one scale, so that the scan multiplies integers, as Lucene and Qdrant quantize the
+   * query.
    */
-  public float[] prepareInt8(float[] query) {
-    float[] prepared = new float[dim + 1];
+  public Int8Query prepareInt8(float[] query) {
+    float[] weights = new float[dim];
     float constant = 0f;
     for (int j = 0; j < dim; j++) {
-      prepared[j] = query[j] * step[j];
+      weights[j] = query[j] * step[j];
       constant += query[j] * lo[j];
     }
-    prepared[dim] = constant;
-    return prepared;
+    return Int8Query.quantize(weights, constant);
   }
 
   /**
-   * Scores rows from their int8 codes, like {@link #scoreRows}: the scores of the decoded vectors.
-   * Reads {@code dim} bytes per row instead of {@code 4 * dim}.
+   * Scores rows from their int8 codes, like {@link #scoreRows}: the scores of the decoded vectors,
+   * with the query rounded to 8 bits ({@link Int8Query#maxError}). Reads {@code dim} bytes per row
+   * instead of {@code 4 * dim}.
    *
    * @param prepared the result of {@link #prepareInt8} for the query
    */
   public void scoreRowsInt8(
-      float[] prepared, float queryNormSq, boolean l2, int startRow, int count, float[] out) {
+      Int8Query prepared, float queryNormSq, boolean l2, int startRow, int count, float[] out) {
     if (!hasCodes()) {
       throw new IllegalStateException("segment " + id + " has no int8 codes");
     }
     long base = codesOffset + (long) startRow * dim;
     long qnorms = quantOffset + 8L * dim;
-    float constant = prepared[dim];
+    ByteQuery weights = prepared.weights();
+    float scale = prepared.scale();
+    float constant = prepared.constant();
     for (int i = 0; i < count; i++) {
-      long off = base + (long) i * dim;
-      float d = constant;
-      for (int j = 0; j < dim; j++) {
-        d += prepared[j] * (data.get(ValueLayout.JAVA_BYTE, off + j) & 0xFF);
-      }
+      float d = constant + scale * kernels.dotUint8(weights, data, base + (long) i * dim);
       if (l2) {
         float norm = data.get(SegmentFormat.FLOAT, qnorms + 4L * (startRow + i));
         out[i] = -(norm - 2f * d + queryNormSq);

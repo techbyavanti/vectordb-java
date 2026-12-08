@@ -33,6 +33,8 @@ PID_FILE="target/server.pid"
 LOG_FILE="target/server.log"
 MAVEN_IMAGE="maven:3.9-eclipse-temurin-25"
 JDK_IMAGE="eclipse-temurin:25-jdk-noble"
+# Native access for the SQLite driver; the Vector API for the fast scoring loops (ADR-0010).
+JVM_FLAGS=(--enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector)
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -58,7 +60,7 @@ cmd_start() {
     if ready; then die "a service already answers on port ${PORT}"; fi
     need_jar "$SERVER_JAR"
     mkdir -p target
-    nohup java --enable-native-access=ALL-UNNAMED -jar "$SERVER_JAR" --server.port="$PORT" \
+    nohup java "${JVM_FLAGS[@]}" -jar "$SERVER_JAR" --server.port="$PORT" \
       >"$LOG_FILE" 2>&1 &
     echo $! >"$PID_FILE"
     for _ in $(seq 1 60); do ready && break; sleep 1; done
@@ -113,9 +115,9 @@ cmd_bench() {
   need_jar "$BENCH_JAR"
   if [ "$DOCKER" = 1 ]; then
     docker run --rm -v "$PWD":/src -w /src "$JDK_IMAGE" java -Xmx"$HEAP" \
-      --enable-native-access=ALL-UNNAMED -cp "$BENCH_JAR" "dev.vectordb.bench.${report}" "$@"
+      "${JVM_FLAGS[@]}" -cp "$BENCH_JAR" "dev.vectordb.bench.${report}" "$@"
   else
-    java -Xmx"$HEAP" --enable-native-access=ALL-UNNAMED -cp "$BENCH_JAR" \
+    java -Xmx"$HEAP" "${JVM_FLAGS[@]}" -cp "$BENCH_JAR" \
       "dev.vectordb.bench.${report}" "$@"
   fi
 }

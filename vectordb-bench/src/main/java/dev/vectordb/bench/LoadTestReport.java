@@ -156,6 +156,8 @@ public final class LoadTestReport {
             "java",
             "-Xmx4g",
             "--enable-native-access=ALL-UNNAMED",
+            "--add-modules",
+            "jdk.incubator.vector",
             "-jar",
             jar.toString(),
             "--server.port=" + port,

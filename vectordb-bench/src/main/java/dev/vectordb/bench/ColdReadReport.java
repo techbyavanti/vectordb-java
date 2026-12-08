@@ -26,7 +26,8 @@ import java.util.Map;
  * from disk. Reports the bytes each query read and the warm latency for comparison.
  *
  * <pre>
- * java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+ * java -Xmx8g --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+ *     -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.ColdReadReport --datasets sift-128-euclidean,glove-100-angular
  * </pre>
  *

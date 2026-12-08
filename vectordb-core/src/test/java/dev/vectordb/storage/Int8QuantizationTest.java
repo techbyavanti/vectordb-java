@@ -83,7 +83,10 @@ class Int8QuantizationTest {
     return file;
   }
 
-  /** Int8 scores equal the scores of the decoded vectors (an independent computation). */
+  /**
+   * Int8 scores equal the scores of the decoded vectors (an independent computation), within the
+   * error bound of the 8-bit query.
+   */
   @Test
   void int8ScoresEqualScoresOfDecodedVectors() throws IOException {
     float[] v = mixedRanges(new Random(2), ROWS);
@@ -95,22 +98,27 @@ class Int8QuantizationTest {
     }
     float[] dot = new float[ROWS];
     float[] l2 = new float[ROWS];
+    Int8Query prepared;
     try (Segment s = Segment.open(writeInt8(v, ROWS), 1)) {
       assertTrue(s.hasCodes());
-      float[] prepared = s.prepareInt8(q);
+      prepared = s.prepareInt8(q);
       s.scoreRowsInt8(prepared, (float) qq, false, 0, ROWS, dot);
       s.scoreRowsInt8(prepared, (float) qq, true, 0, ROWS, l2);
     }
     for (int r = 0; r < ROWS; r++) {
       double d = 0;
       double dist = 0;
+      long codeSum = 0;
       for (int j = 0; j < DIM; j++) {
-        double x = Int8Quantizer.decode(Int8Quantizer.encode(v[r * DIM + j], p, j), p, j);
+        int code = Int8Quantizer.encode(v[r * DIM + j], p, j);
+        double x = Int8Quantizer.decode(code, p, j);
         d += q[j] * x;
         dist += (q[j] - x) * (q[j] - x);
+        codeSum += code;
       }
-      assertEquals(d, dot[r], 1e-3 * Math.max(1, Math.abs(d)), "dot row " + r);
-      assertEquals(-dist, l2[r], 1e-3 * Math.max(1, dist), "l2 row " + r);
+      double bound = prepared.maxError(codeSum);
+      assertEquals(d, dot[r], bound + 1e-3 * Math.max(1, Math.abs(d)), "dot row " + r);
+      assertEquals(-dist, l2[r], 2 * bound + 1e-3 * Math.max(1, dist), "l2 row " + r);
     }
   }
 

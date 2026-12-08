@@ -14,7 +14,11 @@ if [ ! -f "$JSPECIFY_JAR" ]; then
   exit 1
 fi
 rm -rf build && mkdir -p build/classes
-javac --release "$RELEASE" -Xlint:all -Werror -cp "$JSPECIFY_JAR" -d build/classes \
+# The Vector API kernels compile against the incubator module (ADR-0010); its notice is expected.
+javac --release "$RELEASE" -Xlint:all,-incubating -Werror --add-modules jdk.incubator.vector \
+  -cp "$JSPECIFY_JAR" -d build/classes \
   $(find vectordb-core/src/main/java -name '*.java') \
   vectordb-core/src/test/java/dev/vectordb/CoreChecks.java
+# Once with the scalar loops (no module), once with the Vector API loops.
 java -cp build/classes dev.vectordb.CoreChecks
+java --add-modules jdk.incubator.vector -cp build/classes dev.vectordb.CoreChecks

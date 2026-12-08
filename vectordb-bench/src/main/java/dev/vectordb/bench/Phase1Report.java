@@ -19,7 +19,8 @@ import java.util.Objects;
  * memory bandwidth, so numbers from another day or another machine load are not comparable.
  *
  * <pre>
- * java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+ * java -Xmx10g --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+ *     -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.Phase1Report --datasets sift-128-euclidean,glove-100-angular
  * </pre>
  *

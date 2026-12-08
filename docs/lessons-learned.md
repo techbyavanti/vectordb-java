@@ -260,3 +260,19 @@ A new phase adds a new section.
 - **Action:** After background compaction moved graph builds off the write path, I let the merge thread also index flushed segments, as Qdrant's optimizer indexes plain segments, and measured `minRows` 20,000, 10,000, and 5,000 with the same code in one run.
 - **Result:** At 5,000, SIFT-1M search at recall@10 0.961 took 0.65 ms instead of 1.86 ms, and FiQA-768 (no graphs before) reached 12.9 times faster than exact at recall 0.977. Write time did not change. The default is now 5,000.
 - **Reflection:** The 20,000 threshold was right for graphs built under the writer lock, and wrong once they were not. A threshold encodes a cost trade-off; when an earlier change moves the cost, the threshold needs a new measurement.
+
+### L29. Move per-query work out of a vectorized inner loop
+
+- **Situation:** Int8 scans were slower than float32 scans when the data was in memory (ADR-0005), because the loop converted each byte to a float. Plan Phase 4 item 4 required the int8 scan to be faster.
+- **Task:** Make the int8 scan faster than the float32 scan on warm data, with unchanged results, after float32 also became faster with the Vector API.
+- **Action:** I changed the int8 scan to integer products with an 8-bit query (as Lucene and Qdrant do) and wrote a Vector API kernel. I first timed six kernel shapes in one scratch program, then measured the chosen kernel with JMH against vectorized float32 in the same run.
+- **Result:** The first kernel widened the query bytes to shorts in every row. It was not faster than vectorized float32 at 768 dimensions (18.7 ± 4.7 ms against 17.7 ms). With the query widened to shorts once per query (`ByteQuery.shorts`), the same scan took 11.5 ms against 17.8 ms. Two other shapes were slower: four rows at a time with a helper method (101 ms), and bytes widened directly to ints (16.0 ms).
+- **Reflection:** In a vectorized loop, each extra conversion costs as much as the useful work. Work that depends only on the query belongs in the per-query preparation, not in the per-row loop. A quick scratch comparison of several shapes, in one run, found this faster than tuning one shape in JMH.
+
+### L30. Load can change during one run: use several forks
+
+- **Situation:** Lesson L20 says to compare numbers only within one run. During Phase 4 item 4, a browser and a virtual machine used several CPU cores while the laptop ran on battery.
+- **Task:** Check that the new scalar float32 kernel is not slower than the v0.3.0 loop.
+- **Action:** One JMH run measured both, with one fork for each benchmark. The kernel ran first, the v0.3.0 loop later. I then ran both again with three forks each, and read the JIT inlining log.
+- **Result:** The first run showed 6.015 ms for the kernel against 3.112 ms for the v0.3.0 loop. The other load had stopped between the two benchmarks: all later benchmarks in that run were about 2 times faster than in the run before it. With three forks, the kernel took 3.072 ± 0.024 ms and the v0.3.0 loop 3.076 ± 0.012 ms, and the log showed the kernel inlined into the scan.
+- **Reflection:** A single run is not one moment: benchmarks in one run execute minutes apart. Use several forks, check that the error bars are small, and repeat a surprising result before acting on it.

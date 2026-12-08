@@ -29,7 +29,8 @@ import org.jspecify.annotations.Nullable;
  * depend on the vectors. The reference is exact filtered search on the same collection.
  *
  * <pre>
- * java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+ * java -Xmx10g --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+ *     -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.FilterReport --datasets sift-128-euclidean
  * </pre>
  *

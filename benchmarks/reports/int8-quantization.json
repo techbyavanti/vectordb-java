@@ -1,13 +1,13 @@
 {
   "title" : "Int8 quantization with float32 rerank",
-  "generated" : "2026-12-07T00:15:24.671Z",
+  "generated" : "2026-12-08T21:23:53.030664Z",
   "environment" : {
     "java.version" : "26.0.1",
     "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
     "os" : "Mac OS X 26.5.1 aarch64",
     "cpus" : 10,
     "max_heap_mb" : 8192,
-    "jvm_args" : [ "-Xmx8g", "--enable-native-access=ALL-UNNAMED" ]
+    "jvm_args" : [ "-Xmx8g", "--enable-native-access=ALL-UNNAMED", "--add-modules=jdk.incubator.vector" ]
   },
   "params" : {
     "k" : 10,
@@ -27,10 +27,10 @@
     "disk MB" : 109.113656,
     "recall@10" : 0.9999,
     "recall@10 (ties)" : 1.0,
-    "p50 ms" : 6.798416,
-    "p95 ms" : 6.996417,
-    "QPS" : 146.74653834997522,
-    "build s" : 3.615890541
+    "p50 ms" : 6.15175,
+    "p95 ms" : 8.180833,
+    "QPS" : 153.81590128736067,
+    "build s" : 7.258701875
   }, {
     "dataset" : "sift-128-euclidean",
     "rows" : 200000,
@@ -39,12 +39,12 @@
     "oversample" : 0,
     "scan MB" : 25.6,
     "disk MB" : 135.519904,
-    "recall@10" : 0.9893999999999982,
-    "recall@10 (ties)" : 0.9894999999999982,
-    "p50 ms" : 8.288375,
-    "p95 ms" : 8.608,
-    "QPS" : 120.13161731475144,
-    "build s" : 3.817352458
+    "recall@10" : 0.9735999999999958,
+    "recall@10 (ties)" : 0.9735999999999958,
+    "p50 ms" : 4.68825,
+    "p95 ms" : 8.411417,
+    "QPS" : 183.78769996587184,
+    "build s" : 12.082390792
   }, {
     "dataset" : "sift-128-euclidean",
     "rows" : 200000,
@@ -53,12 +53,12 @@
     "oversample" : 1,
     "scan MB" : 25.6,
     "disk MB" : 135.519904,
-    "recall@10" : 0.9893999999999982,
-    "recall@10 (ties)" : 0.9894999999999982,
-    "p50 ms" : 8.63375,
-    "p95 ms" : 8.963334,
-    "QPS" : 115.36407882593778,
-    "build s" : 3.817352458
+    "recall@10" : 0.9735999999999958,
+    "recall@10 (ties)" : 0.9735999999999958,
+    "p50 ms" : 4.492,
+    "p95 ms" : 5.819167,
+    "QPS" : 213.09743890089675,
+    "build s" : 12.082390792
   }, {
     "dataset" : "sift-128-euclidean",
     "rows" : 200000,
@@ -69,10 +69,10 @@
     "disk MB" : 135.519904,
     "recall@10" : 1.0,
     "recall@10 (ties)" : 1.0,
-    "p50 ms" : 8.653792,
-    "p95 ms" : 8.868541,
-    "QPS" : 115.2784765846952,
-    "build s" : 3.817352458
+    "p50 ms" : 4.505375,
+    "p95 ms" : 5.665291,
+    "QPS" : 214.51737087435603,
+    "build s" : 12.082390792
   }, {
     "dataset" : "sift-128-euclidean",
     "rows" : 200000,
@@ -81,12 +81,12 @@
     "oversample" : 4,
     "scan MB" : 25.6,
     "disk MB" : 135.519904,
-    "recall@10" : 0.9999,
+    "recall@10" : 1.0,
     "recall@10 (ties)" : 1.0,
-    "p50 ms" : 8.696083,
-    "p95 ms" : 8.941333,
-    "QPS" : 114.34205262746396,
-    "build s" : 3.817352458
+    "p50 ms" : 4.62225,
+    "p95 ms" : 7.634959,
+    "QPS" : 191.6162440592248,
+    "build s" : 12.082390792
   }, {
     "dataset" : "sift-128-euclidean",
     "rows" : 200000,
@@ -95,12 +95,12 @@
     "oversample" : 8,
     "scan MB" : 25.6,
     "disk MB" : 135.519904,
-    "recall@10" : 0.9999,
+    "recall@10" : 1.0,
     "recall@10 (ties)" : 1.0,
-    "p50 ms" : 8.764958,
-    "p95 ms" : 9.013834,
-    "QPS" : 113.80415974843402,
-    "build s" : 3.817352458
+    "p50 ms" : 4.673375,
+    "p95 ms" : 7.907459,
+    "QPS" : 182.41959048521787,
+    "build s" : 12.082390792
   }, {
     "dataset" : "glove-100-angular",
     "rows" : 200000,
@@ -111,10 +111,10 @@
     "disk MB" : 86.713656,
     "recall@10" : 1.0,
     "recall@10 (ties)" : 1.0,
-    "p50 ms" : 5.034125,
-    "p95 ms" : 5.1485,
-    "QPS" : 197.06749714346824,
-    "build s" : 3.017764209
+    "p50 ms" : 6.181791,
+    "p95 ms" : 6.468209,
+    "QPS" : 159.45969549342462,
+    "build s" : 5.366168875
   }, {
     "dataset" : "glove-100-angular",
     "rows" : 200000,
@@ -123,12 +123,12 @@
     "oversample" : 0,
     "scan MB" : 20.0,
     "disk MB" : 107.518752,
-    "recall@10" : 0.9701999999999956,
-    "recall@10 (ties)" : 0.985699999999998,
-    "p50 ms" : 6.890416,
-    "p95 ms" : 7.065333,
-    "QPS" : 144.3120089546502,
-    "build s" : 3.891381041
+    "recall@10" : 0.9475999999999927,
+    "recall@10 (ties)" : 0.9659999999999951,
+    "p50 ms" : 4.421125,
+    "p95 ms" : 4.635583,
+    "QPS" : 223.5977434665987,
+    "build s" : 6.833383875
   }, {
     "dataset" : "glove-100-angular",
     "rows" : 200000,
@@ -137,12 +137,12 @@
     "oversample" : 1,
     "scan MB" : 20.0,
     "disk MB" : 107.518752,
-    "recall@10" : 0.9701999999999956,
-    "recall@10 (ties)" : 0.985699999999998,
-    "p50 ms" : 6.917458,
-    "p95 ms" : 7.083958,
-    "QPS" : 144.29145152098806,
-    "build s" : 3.891381041
+    "recall@10" : 0.9475999999999927,
+    "recall@10 (ties)" : 0.9659999999999951,
+    "p50 ms" : 4.429916,
+    "p95 ms" : 5.505875,
+    "QPS" : 217.89984122364177,
+    "build s" : 6.833383875
   }, {
     "dataset" : "glove-100-angular",
     "rows" : 200000,
@@ -151,12 +151,12 @@
     "oversample" : 2,
     "scan MB" : 20.0,
     "disk MB" : 107.518752,
-    "recall@10" : 0.9981999999999999,
-    "recall@10 (ties)" : 0.9982999999999999,
-    "p50 ms" : 6.915834,
-    "p95 ms" : 7.000291,
-    "QPS" : 144.67616544116916,
-    "build s" : 3.891381041
+    "recall@10" : 0.9979999999999998,
+    "recall@10 (ties)" : 0.9984999999999998,
+    "p50 ms" : 4.440458,
+    "p95 ms" : 4.681417,
+    "QPS" : 222.14923523908394,
+    "build s" : 6.833383875
   }, {
     "dataset" : "glove-100-angular",
     "rows" : 200000,
@@ -165,12 +165,12 @@
     "oversample" : 4,
     "scan MB" : 20.0,
     "disk MB" : 107.518752,
-    "recall@10" : 0.999,
-    "recall@10 (ties)" : 0.999,
-    "p50 ms" : 6.895666,
-    "p95 ms" : 6.9945,
-    "QPS" : 144.36428070457293,
-    "build s" : 3.891381041
+    "recall@10" : 0.9991,
+    "recall@10 (ties)" : 0.9991,
+    "p50 ms" : 4.466584,
+    "p95 ms" : 4.629958,
+    "QPS" : 222.1579801079562,
+    "build s" : 6.833383875
   }, {
     "dataset" : "glove-100-angular",
     "rows" : 200000,
@@ -181,10 +181,10 @@
     "disk MB" : 107.518752,
     "recall@10" : 0.9997999999999999,
     "recall@10 (ties)" : 0.9997999999999999,
-    "p50 ms" : 6.943,
-    "p95 ms" : 7.162125,
-    "QPS" : 143.416134963453,
-    "build s" : 3.891381041
+    "p50 ms" : 4.506709,
+    "p95 ms" : 5.511167,
+    "QPS" : 209.57698718934472,
+    "build s" : 6.833383875
   } ],
   "notes" : [ "Each dataset is written to a DurableCollection (flushes and compactions included), then reopened; every segment is memory-mapped. The page cache is warm.", "oversample 0 = int8 scores only. oversample n = the int8 scan keeps k * n candidates, which are rescored with float32.", "Ground truth: independent double-precision brute force over the indexed rows. recall@k (ties) uses the ann-benchmarks rule (1e-3 slack).", "scan MB = vector bytes that a search reads: float32 vectors or int8 codes." ]
 }

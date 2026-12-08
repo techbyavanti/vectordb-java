@@ -22,7 +22,8 @@ import java.util.Map;
  * the background, in the same run (lesson L20). Recall is measured on both results.
  *
  * <pre>
- * java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+ * java -Xmx10g --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+ *     -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.WriteStallReport --datasets sift-128-euclidean
  * </pre>
  *

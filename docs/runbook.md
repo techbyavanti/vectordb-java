@@ -64,6 +64,8 @@ All settings, with their defaults, are in `vectordb-server/src/main/resources/ap
 | `400` with `code: limit_exceeded` | More than 1,000 records in a batch, or `k` above 1,000. |
 | `503` with `code: collection_unavailable` | The collection was deleted, or it failed. Check the log; a restart opens it again. |
 | A warning about native access | Start the JAR with `--enable-native-access=ALL-UNNAMED`. `scripts/run.sh` and Docker do this. |
+| `WARNING: Using incubator modules: jdk.incubator.vector` | Expected. The flag `--add-modules jdk.incubator.vector` turns on the fast scoring loops (ADR-0010). |
+| Log: `Vector API not readable; scalar scoring loops in use` | The JVM started without `--add-modules jdk.incubator.vector`. Search works, but scans are slower (up to 3.6 times for float32). Add the flag. |
 | The service does not become ready | Read `target/server.log` (or `scripts/run.sh logs --docker`). |
 
 ## 6. Datasets and benchmarks
@@ -86,6 +88,7 @@ scripts/run.sh bench <Report> [args] [--docker]      # one report into benchmark
 | `FilterReport` | `--datasets sift-128-euclidean` | Filtered search strategies |
 | `KeywordPruningReport` | `--datasets scifact,nfcorpus,fiqa` | Keyword search speed and quality, v0.3.0 query against the current one |
 | `HybridReport` | `--datasets scifact,nfcorpus,fiqa,hybrid-smoke` | Vector, keyword, and hybrid quality |
+| `ScanKernelReport` | `--rounds 200` | Scan loops (scalar and Vector API, float32 and int8), round-robin in one JVM |
 | `LoadTestReport` | `--server-jar vectordb-server/target/vectordb-server-<version>.jar --dataset fiqa` | HTTP throughput and latency (local only) |
 
-Compare numbers only within one report run: other load on the machine changes latency (lesson L20). JMH benchmarks: `java -jar vectordb-bench/target/benchmarks.jar <Benchmark>`.
+Compare numbers only within one report run: other load on the machine changes latency (lesson L20). Stop other heavy programs first: on 2026-12-08, a browser and a virtual machine made one JMH run up to 2 times slower than the next. JMH benchmarks: `java -jar vectordb-bench/target/benchmarks.jar <Benchmark>`; for example, `SegmentScanBench -f 3` compares the scalar and Vector API scan loops (`benchmarks/reports/segment-scan.md`).

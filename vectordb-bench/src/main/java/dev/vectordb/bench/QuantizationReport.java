@@ -25,7 +25,8 @@ import java.util.Map;
  * and without float32 rerank, for several oversample factors, and latency.
  *
  * <pre>
- * java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
+ * java -Xmx8g --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector \
+ *     -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.QuantizationReport --datasets sift-128-euclidean,glove-100-angular \
  *     --limit 200000 --queries 1000
  * </pre>

@@ -127,8 +127,9 @@
           <artifactId>maven-surefire-plugin</artifactId>
           <version>3.5.2</version>
           <configuration>
-            <!-- JaCoCo agent, plus native access for the SQLite driver (JDK 24+ warns without it). -->
-            <argLine>@{argLine} --enable-native-access=ALL-UNNAMED</argLine>
+            <!-- JaCoCo agent, native access for the SQLite driver (JDK 24+ warns without it), and the
+                 Vector API, so that tests run the vectorized kernels (ADR-0010). -->
+            <argLine>@{argLine} --enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector</argLine>
           </configuration>
         </plugin>
         <plugin>

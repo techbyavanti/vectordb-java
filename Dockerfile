@@ -32,4 +32,5 @@ EXPOSE 8080
 # The JRE image has no curl or wget; bash sends one HTTP request over /dev/tcp.
 HEALTHCHECK --interval=10s --timeout=3s --start-period=40s --retries=3 \
   CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '\"status\":\"UP\"' <&3"]
-ENTRYPOINT ["java", "--enable-native-access=ALL-UNNAMED", "-XX:MaxRAMPercentage=75", "-jar", "/opt/vectordb/vectordb-server.jar"]
+# The Vector API module gives the fast scoring loops (ADR-0010); the JVM logs one notice about it.
+ENTRYPOINT ["java", "--enable-native-access=ALL-UNNAMED", "--add-modules", "jdk.incubator.vector", "-XX:MaxRAMPercentage=75", "-jar", "/opt/vectordb/vectordb-server.jar"]
