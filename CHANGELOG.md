@@ -2,6 +2,8 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, a minor version can change the API.
 
+## [Unreleased]
+
 ## [0.3.0] - 2026-12-08
 
 The first release. It contains Phases 0 to 3 of `docs/plan.md`.

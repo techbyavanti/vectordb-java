@@ -40,7 +40,7 @@ mvn spotless:apply     # format the code (Google Java Style)
 ```bash
 docker compose up -d --build --wait        # http://localhost:8080, data in the volume vectordb-data
 # or without Docker:
-java -jar vectordb-server/target/vectordb-server-0.3.0.jar   # data in ./data/collections
+java -jar vectordb-server/target/vectordb-server-0.4.0-SNAPSHOT.jar   # data in ./data/collections
 ```
 
 Set `VECTORDB_API_KEY` to require the header `X-API-Key` on `/v1/**`. API documentation: `/swagger-ui.html` and `/v3/api-docs`. Health: `/actuator/health/liveness` and `/actuator/health/readiness`.
@@ -119,7 +119,7 @@ java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchma
 
 # HTTP load test: starts the server JAR, loads FiQA, searches in each mode with 1 to 64 clients
 java -Xmx4g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.LoadTestReport \
-    --server-jar vectordb-server/target/vectordb-server-0.3.0.jar --dataset fiqa
+    --server-jar vectordb-server/target/vectordb-server-0.4.0-SNAPSHOT.jar --dataset fiqa
 
 # Check the Java metrics against pytrec_eval on BEIR SciFact
 .venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact
