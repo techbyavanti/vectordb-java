@@ -18,13 +18,17 @@ import java.util.Objects;
  */
 public record HnswOptions(
     int m, int efConstruction, int efSearch, int minRows, FilterStrategy filterStrategy) {
-  /** M = 16, efConstruction = 100 (Lucene), efSearch = 100, graphs from 20,000 rows, AUTO. */
+  /**
+   * M = 16, efConstruction = 100 (Lucene), efSearch = 100, graphs from 5,000 rows, AUTO. With
+   * 5,000, every flushed segment (10,000 IDs) gets a graph from the merge thread; measured in
+   * {@code benchmarks/reports/hnsw-min-rows.md} (ADR-0004).
+   */
   public static final HnswOptions DEFAULT =
       new HnswOptions(
           HnswBuilder.DEFAULT_M,
           HnswBuilder.DEFAULT_EF_CONSTRUCTION,
           100,
-          20_000,
+          5_000,
           FilterStrategy.AUTO);
 
   /** No graphs: every search is exact. */

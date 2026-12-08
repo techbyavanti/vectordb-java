@@ -920,7 +920,7 @@ public final class DurableCollection implements Closeable {
     }
     List<Manifest.SegmentEntry> added = new ArrayList<>();
     if (rows > 0) {
-      added.add(segment.write(dir, options, metric));
+      added.add(segment.writeWithoutGraph(dir, options)); // the merge thread adds the graph
       faults.at(CrashPoint.AFTER_SEGMENT_WRITE);
     }
 
@@ -1101,6 +1101,9 @@ public final class DurableCollection implements Closeable {
     List<Long> selected =
         CompactionPolicy.select(free, options.memtableLimit(), options.segmentsPerTier());
     if (selected.isEmpty()) {
+      selected = unindexed(free);
+    }
+    if (selected.isEmpty()) {
       return null;
     }
     List<SegmentView> inputs = new ArrayList<>(selected.size());
@@ -1109,6 +1112,22 @@ public final class DurableCollection implements Closeable {
     }
     merging.addAll(selected);
     return new Merge(allocateSegmentId(), inputs);
+  }
+
+  /**
+   * The oldest segment that has no graph but at least {@code minRows} live rows, or none. A flush
+   * writes no graph, so the merge thread rewrites such a segment with its graph, as Qdrant's
+   * optimizer indexes a plain segment (ADR-0004 decision 2).
+   */
+  private List<Long> unindexed(List<Manifest.SegmentEntry> free) {
+    int minRows = options.hnsw().minRows();
+    for (Manifest.SegmentEntry e : free) {
+      if (e.rows() - e.deletedRows() >= minRows
+          && view(current.segments(), e.id()).segment().graph() == null) {
+        return List.of(e.id());
+      }
+    }
+    return List.of();
   }
 
   /**

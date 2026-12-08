@@ -75,7 +75,7 @@ public record CollectionOptions(
 
   /**
    * The defaults: float32, a memtable of 10,000 IDs, 8 segments per tier (Lucene's default),
-   * durability per request, HNSW graphs for segments of 20,000 rows or more, and compactions in the
+   * durability per request, HNSW graphs for segments of 5,000 rows or more, and compactions in the
    * background.
    */
   public static CollectionOptions defaults() {

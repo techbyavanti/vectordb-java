@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Changed
 
 - Keyword search leaves out terms that are in at least half of the records (their BM25 weight is near zero) and lets FTS5 sort the matches: FiQA keyword search is 2.98 times faster at p50, with the same nDCG@10. Schema version 3 adds an `fts5vocab` table; older databases are migrated when they open.
+- Flushes no longer build HNSW graphs; the merge thread gives every segment of at least `minRows` rows a graph, and the default `minRows` is now 5,000 (was 20,000). On SIFT-1M, search at recall@10 0.961 is 2.6 times faster (0.71 ms p50); collections the size of BEIR FiQA now have graphs.
 - Compactions run in the background by default (`Compaction.BACKGROUND`): writes go on while a merge builds its graph. On SIFT-1M the longest upsert wait fell from 380.8 s to 0.55 s. `Compaction.INLINE` keeps the old behavior.
 
 ### Added

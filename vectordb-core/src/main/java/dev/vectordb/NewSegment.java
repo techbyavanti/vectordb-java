@@ -73,6 +73,14 @@ final class NewSegment {
   }
 
   /**
+   * Writes the segment without a graph, as a flush does: a flush must stay short, because writes
+   * wait for it. The merge thread adds the graph later (ADR-0004 decision 2).
+   */
+  Manifest.SegmentEntry writeWithoutGraph(Path dir, CollectionOptions options) throws IOException {
+    return write(dir, options.withHnsw(HnswOptions.OFF), Metric.DOT, () -> false);
+  }
+
+  /**
    * As {@link #write(Path, CollectionOptions, Metric)}, but the graph build stops when {@code
    * cancelled} returns true.
    *

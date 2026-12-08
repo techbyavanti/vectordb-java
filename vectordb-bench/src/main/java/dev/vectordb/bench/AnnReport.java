@@ -41,15 +41,21 @@ public final class AnnReport {
         Arrays.stream(opt.getOrDefault("ef", "10,20,40,80,160,320").split(","))
             .mapToInt(Integer::parseInt)
             .toArray();
-    HnswOptions hnsw =
+    HnswOptions base =
         new HnswOptions(
             Integer.parseInt(opt.getOrDefault("m", Integer.toString(HnswOptions.DEFAULT.m()))),
             Integer.parseInt(
                 opt.getOrDefault("efc", Integer.toString(HnswOptions.DEFAULT.efConstruction()))),
             HnswOptions.DEFAULT.efSearch(),
-            Integer.parseInt(
-                opt.getOrDefault("min-rows", Integer.toString(HnswOptions.DEFAULT.minRows()))),
+            HnswOptions.DEFAULT.minRows(),
             HnswOptions.DEFAULT.filterStrategy());
+    // Several values compare layouts in one run: each gets its own collection.
+    int[] minRowsList =
+        Arrays.stream(
+                opt.getOrDefault("min-rows", Integer.toString(HnswOptions.DEFAULT.minRows()))
+                    .split(","))
+            .mapToInt(Integer::parseInt)
+            .toArray();
     Path work = Path.of(opt.getOrDefault("work", "target/ann-work"));
     Path out = Path.of(opt.getOrDefault("out", "benchmarks/reports"));
     String reportName = opt.getOrDefault("name", "hnsw");
@@ -61,9 +67,9 @@ public final class AnnReport {
             .param("warmup queries", warmup)
             .param("threads", 1)
             .param("row limit", limit == Integer.MAX_VALUE ? "all" : limit)
-            .param("M", hnsw.m())
-            .param("efConstruction", hnsw.efConstruction())
-            .param("minRows (smallest graph segment)", hnsw.minRows())
+            .param("M", base.m())
+            .param("efConstruction", base.efConstruction())
+            .param("minRows (smallest graph segment)", Arrays.toString(minRowsList))
             .param("memtable limit", CollectionOptions.defaults().memtableLimit())
             .param("seed", 42)
             .note(
@@ -89,26 +95,40 @@ public final class AnnReport {
         System.err.println("dataset " + name + ": brute-force ground truth");
         truth = BenchData.bruteForce(d, k);
       }
-      Path dir = work.resolve(name);
-      BenchCli.deleteTree(dir);
-      CollectionOptions build = CollectionOptions.defaults().withHnsw(hnsw);
-      System.err.println("dataset " + name + ": writing with graphs");
-      double writeS = BenchData.writeDurable(d, dir, build);
-      Map<String, Object> layout = layout(dir, hnsw);
-      System.err.println("dataset " + name + ": layout " + layout);
-
-      Map<String, Object> exact =
-          QuantizationReport.measure(
-              d, truth, dir, build.withHnsw(HnswOptions.OFF), k, warmup, writeS);
-      double exactP50 = (double) Objects.requireNonNull(exact.get("p50 ms"));
-      report.row(row(name, "exact", exact, exactP50, writeS, layout, k));
-      for (int ef : efs) {
-        Map<String, Object> m =
-            QuantizationReport.measure(
-                d, truth, dir, build.withHnsw(hnsw.withEfSearch(ef)), k, warmup, writeS);
-        report.row(row(name, Integer.toString(ef), m, exactP50, writeS, layout, k));
+      Double exactP50 = null;
+      for (int minRows : minRowsList) {
+        HnswOptions hnsw = base.withMinRows(minRows);
+        Path dir = work.resolve(name + "-" + minRows);
+        BenchCli.deleteTree(dir);
+        CollectionOptions build = CollectionOptions.defaults().withHnsw(hnsw);
+        System.err.println("dataset " + name + ", minRows " + minRows + ": writing with graphs");
+        double writeS = BenchData.writeDurable(d, dir, build);
+        Map<String, Object> layout = layout(dir, hnsw);
+        System.err.println("dataset " + name + ": layout " + layout);
+        if (exactP50 == null) {
+          Map<String, Object> exact =
+              QuantizationReport.measure(
+                  d, truth, dir, build.withHnsw(HnswOptions.OFF), k, warmup, writeS);
+          exactP50 = (double) Objects.requireNonNull(exact.get("p50 ms"));
+          report.row(row(name, "exact", "-", exact, exactP50, writeS, layout, k));
+        }
+        for (int ef : efs) {
+          Map<String, Object> m =
+              QuantizationReport.measure(
+                  d, truth, dir, build.withHnsw(hnsw.withEfSearch(ef)), k, warmup, writeS);
+          report.row(
+              row(
+                  name,
+                  Integer.toString(ef),
+                  Integer.toString(minRows),
+                  m,
+                  exactP50,
+                  writeS,
+                  layout,
+                  k));
+        }
+        BenchCli.deleteTree(dir);
       }
-      BenchCli.deleteTree(dir);
     }
     report.write(out, reportName);
     System.err.println("wrote " + out.resolve(reportName + ".md"));
@@ -117,6 +137,7 @@ public final class AnnReport {
   private static Map<String, Object> row(
       String dataset,
       String ef,
+      String minRows,
       Map<String, Object> m,
       double exactP50,
       double writeS,
@@ -126,6 +147,7 @@ public final class AnnReport {
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("dataset", dataset);
     row.put("rows", m.get("rows"));
+    row.put("minRows", minRows);
     row.put("efSearch", ef);
     row.put("recall@" + k + " (ties)", m.get("recall@" + k + " (ties)"));
     row.put("p50 ms", p50);

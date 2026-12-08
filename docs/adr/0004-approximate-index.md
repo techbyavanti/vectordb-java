@@ -36,9 +36,12 @@ Filtered search:
 1. **Index type:** HNSW, in the package `dev.vectordb.index`. That package uses only the JDK and sees vectors only through a scorer interface, so it does not depend on the storage layer (an ArchUnit rule checks this).
 2. **Where graphs are built:**
    - The memtable stays exact.
-   - Every segment written with at least `minRows` rows (default 20,000) gets a graph, built from its float32 vectors before the file is written. With the default memtable of 10,000 IDs, flushes write smaller segments, so in practice compactions build the graphs.
-   - A segment with fewer rows has no graph and is searched exactly.
+   - A flush writes its segment without a graph, so a flush stays short (writes wait for it).
+   - The merge thread (ADR-0001 decision 10) builds the graphs: every merge builds a graph for its new segment when it has at least `minRows` rows (default 5,000), and when no tier merge is due, the merge thread rewrites the oldest segment that has no graph but at least `minRows` live rows, with its graph. With the default memtable of 10,000 IDs, every flushed segment gets a graph soon after the flush.
+   - Comparison: Lucene builds the graph while it buffers vectors (`Lucene99HnswVectorsWriter.FieldWriter`), so a flushed segment has one, and a merge starts from the largest input graph (`IncrementalHnswGraphMerger`); that cost falls on the writes. Qdrant keeps small "plain" segments, searched exactly, below `indexing_threshold_kb` (default 10,000 KB, about 10,000 vectors of 256 dimensions) and indexes them with a background optimizer. This project follows Qdrant: graphs are built in the background.
+   - A segment below `minRows` has no graph and is searched exactly.
    - Search uses the graph of a segment only when the segment has at least `minRows` rows and the query has no filter. `HnswOptions.OFF` (`minRows` = `Integer.MAX_VALUE`) therefore turns off both the builds and the use of existing graphs; the benchmarks use it to measure exact search on the same collection.
+   - The default `minRows` comes from `benchmarks/reports/hnsw-min-rows.md` (below): 5,000 gives every flushed segment a graph, and also the last, partly filled segment of a collection the size of FiQA.
 3. **Storage:** the graph is a section of the segment file, after the int8 section, under the same CRC32C footer. A flush or a compaction still writes one file, and a partly written graph cannot be used: the checksum fails, and the manifest never lists the file. Layout:
    - Header: `M`, the level-0 maximum (`2 * M`), the top level, the entry node, and the byte offset of each level.
    - Level 0: one slot per row: the neighbor count, then `2 * M` neighbor rows (unused slots are -1).
@@ -64,7 +67,7 @@ Filtered search:
 
 ## Measured result
 
-Reports: `benchmarks/reports/hnsw.md` (SIFT-1M, GloVe-100, and FiQA-768 in one run, default settings) and `benchmarks/reports/hnsw-768.md` (FiQA-768 with `minRows = 5,000`). 1,000 queries, warm page cache, one thread, `M = 16`, `efConstruction = 100`. Speedup = exact p50 / p50, with exact search on the same collection in the same run.
+Reports: `benchmarks/reports/hnsw.md` (SIFT-1M, GloVe-100, and FiQA-768 in one run, with `minRows = 20,000`) and `benchmarks/reports/hnsw-768.md` (FiQA-768 with `minRows = 5,000`). 1,000 queries, warm page cache, one thread, `M = 16`, `efConstruction = 100`. Speedup = exact p50 / p50, with exact search on the same collection in the same run.
 
 SIFT-1M (128 dimensions, L2). 9 segments: 5 with graphs (one of 640,000 rows and four of 80,000) and 4 flushed segments of 10,000 rows without graphs. Exact p50 33.3 ms.
 
@@ -88,7 +91,7 @@ GloVe-100 (100 dimensions, cosine, 1,183,514 rows). 14 segments: 7 with graphs, 
 | 160 | 0.931 | 3.91 ms | 4.40 ms | 8.0 |
 | 320 | 0.962 | 5.67 ms | 6.38 ms | 5.5 |
 
-FiQA-768 (BEIR FiQA corpus, BAAI/bge-base-en-v1.5, 768 dimensions, cosine, 57,638 rows; ground truth by double-precision brute force). With the default `minRows`, its 6 segments of at most 10,000 rows get no graphs, and search is exact (p50 18.8 ms). With `minRows = 5,000`, all 6 segments have graphs. Exact p50 18.2 ms.
+FiQA-768 (BEIR FiQA corpus, BAAI/bge-base-en-v1.5, 768 dimensions, cosine, 57,638 rows; ground truth by double-precision brute force). With `minRows = 20,000`, its 6 segments of at most 10,000 rows get no graphs, and search is exact (p50 18.8 ms). With `minRows = 5,000`, all 6 segments have graphs. Exact p50 18.2 ms.
 
 | efSearch | recall@10 (ties) | p50 | p95 | speedup |
 |---|---|---|---|---|
@@ -106,6 +109,19 @@ FiQA-768 (BEIR FiQA corpus, BAAI/bge-base-en-v1.5, 768 dimensions, cosine, 57,63
 - Build time: writing SIFT-1M took 256 s and GloVe 414 s, most of it in graph builds; FiQA-768 took 32.1 s with graphs and 1.3 s without. In these runs, compactions ran inline, so writes waited during each build; compactions now run in the background (ADR-0001 decision 10).
 - Graph size (level 0): 126.7 MB for SIFT (132 bytes per row in graphs) against 512 MB of float32 vectors; 147.8 MB for GloVe; 7.6 MB for FiQA-768 against 177 MB of vectors.
 - These latencies are lower than an earlier SIFT run on the same code (exact 65.8 ms) because the machine had less other load. Only ratios within one run are compared (lesson L20).
+
+Small segments: `benchmarks/reports/hnsw-min-rows.md`, the same code with `minRows` 20,000 (the layout before background indexing: flushed segments of 10,000 rows stay exact), 10,000, and 5,000, in one run. p50 latency, speedup against exact search in the same run, recall@10 (ties):
+
+| Dataset, `efSearch` | `minRows` 20,000 | `minRows` 10,000 | `minRows` 5,000 |
+|---|---|---|---|
+| SIFT-1M, 40 | 1.86 ms, 18.4×, 0.961 | 0.71 ms, 48.4×, 0.961 | 0.65 ms, 52.4×, 0.962 |
+| SIFT-1M, 160 | 2.75 ms, 12.4×, 0.996 | 1.90 ms, 18.0×, 0.996 | 1.85 ms, 18.5×, 0.996 |
+| FiQA-768, 40 | 18.48 ms, 1.0× (no graphs), 1.000 | 3.70 ms, 4.9×, 0.980 | 1.42 ms, 12.9×, 0.977 |
+| FiQA-768, 80 | 18.53 ms, 1.0×, 1.000 | 4.47 ms, 4.1×, 0.993 | 2.35 ms, 7.8×, 0.991 |
+
+- On SIFT-1M, the 40,000 rows of four flushed segments were scanned exactly with `minRows` 20,000; with graphs on them, search at the same recall is 2.6 to 2.9 times faster at `efSearch` 40.
+- On FiQA-768 (57,638 rows), `minRows` 10,000 leaves the last segment of 7,638 rows exact, and that segment sets the latency; 5,000 gives every segment a graph.
+- Writes take about as long in all three layouts (SIFT-1M: 268 to 289 s until every merge ended), because the graphs are built on the merge thread.
 
 Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, `efSearch = 100`; metadata `bucket = row % 100`; reference: exact filtered search in the same run). p50 in ms, recall@10 in brackets when below 1.000.
 
@@ -128,7 +144,7 @@ Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, 
 - Each segment stores its own graph. Compaction builds a new graph for the new segment, and the build time adds to the compaction time. A background compaction builds it without the writer lock, so writes go on during the build (ADR-0001 decision 10).
 - A search visits every segment: graph segments with HNSW, and small segments and the memtable exactly. The number of small segments therefore sets a floor on latency.
 - Graph size: level 0 uses `4 * (1 + 2 * M)` bytes per row (132 bytes for `M = 16`), plus a small part for upper levels.
-- Next step (plan Phase 4 item 3): graphs for the small segments, or fewer of them (the latency floor). Background compaction (ADR-0001 decision 10) removed the write stall of graph builds.
+- Background compaction (ADR-0001 decision 10) removed the write stall of graph builds, and background indexing of flushed segments removed the latency floor of segments without graphs (`hnsw-min-rows.md`). Next: start a merged graph from its largest input graph, as Lucene does, so that a merge does not rebuild every graph from the start.
 - Tests: recall of the graph against exact search for all three metrics; deleted rows are never returned; the graph is the same for the same seed; neighbor counts stay within limits; the stored graph equals the built graph; a changed byte in the graph section is detected.
 
 ## Alternatives considered

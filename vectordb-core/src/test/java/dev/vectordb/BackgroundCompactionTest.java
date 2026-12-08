@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.vectordb.DurableCollection.CrashPoint;
 import dev.vectordb.DurableCollection.FaultInjector;
 import dev.vectordb.storage.Manifest.SegmentEntry;
+import dev.vectordb.storage.Segment;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -151,6 +152,39 @@ class BackgroundCompactionTest {
       assertEquals(30, c.size());
       assertEquals(3, c.get("s0-4").orElseThrow().metadata().get("v"));
     }
+  }
+
+  /**
+   * A flush writes no graph; the merge thread rewrites a plain segment of at least {@code minRows}
+   * live rows with its graph (ADR-0004 decision 2), and search finds the same records.
+   */
+  @Test
+  void theMergeThreadAddsAGraphToAFlushedSegment() throws Exception {
+    CollectionOptions options =
+        new CollectionOptions(100, 8).withHnsw(HnswOptions.DEFAULT.withMinRows(50));
+    Random rnd = new Random(13);
+    List<VectorRecord> records = new ArrayList<>();
+    for (int i = 0; i < 100; i++) {
+      records.add(new VectorRecord("r" + i, vector(rnd), Map.of()));
+    }
+    float[] query = vector(rnd);
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
+      c.upsert(records); // 100 IDs: the memtable flushes one segment without a graph
+      List<String> before = ids(c.search(query, 5, null));
+      c.awaitMerges();
+      List<SegmentEntry> segments = c.manifest().segments();
+      assertEquals(1, segments.size());
+      long id = segments.getFirst().id();
+      assertTrue(id > 1, "the flushed segment 1 was rewritten as segment " + id);
+      try (Segment seg = Segment.open(dir.resolve(Segment.fileName(id)), id)) {
+        assertTrue(seg.graph() != null, "the rewritten segment has a graph");
+      }
+      assertEquals(before, ids(c.search(query, 5, null)), "the graph finds the same top 5");
+    }
+  }
+
+  private static List<String> ids(List<Hit> hits) {
+    return hits.stream().map(Hit::id).toList();
   }
 
   @Test

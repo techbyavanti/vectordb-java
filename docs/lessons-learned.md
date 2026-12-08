@@ -252,3 +252,11 @@ A new phase adds a new section.
 - **Action:** I left out query terms that are in at least half of the records, which FTS5 weights with an IDF of 1e-6. On FiQA this gave 1.97 times, just short of the target. I then compared `EXPLAIN QUERY PLAN` for `ORDER BY bm25(records_fts)` and `ORDER BY rank`: the first had `USE TEMP B-TREE FOR ORDER BY`, so SQLite joined every match before it sorted; with `rank`, FTS5 sorts by itself and the join runs only for the rows that are read. Both give the same order.
 - **Result:** Together, FiQA keyword search went from 49.4 to 16.6 ms at p50 (2.98 times) against the v0.3.0 query in the same run, with the same nDCG@10 on three datasets.
 - **Reflection:** Two SQL forms that mean the same can have different plans. I now check the plan of every hot query, and the report keeps the old query as a baseline, so the gain of each step is visible.
+
+### L28. Retest a threshold when the cost it guarded against moves
+
+- **Situation:** Since Phase 0, segments below 20,000 rows had no HNSW graph, on the assumption that a graph costs more than it saves at that size (see the Phase 0 index notes). Graphs were built inside flushes and merges, so their cost was a write stall.
+- **Task:** Remove the latency floor of segments without graphs (plan Phase 4 item 3).
+- **Action:** After background compaction moved graph builds off the write path, I let the merge thread also index flushed segments, as Qdrant's optimizer indexes plain segments, and measured `minRows` 20,000, 10,000, and 5,000 with the same code in one run.
+- **Result:** At 5,000, SIFT-1M search at recall@10 0.961 took 0.65 ms instead of 1.86 ms, and FiQA-768 (no graphs before) reached 12.9 times faster than exact at recall 0.977. Write time did not change. The default is now 5,000.
+- **Reflection:** The 20,000 threshold was right for graphs built under the writer lock, and wrong once they were not. A threshold encodes a cost trade-off; when an earlier change moves the cost, the threshold needs a new measurement.
