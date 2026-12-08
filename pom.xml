@@ -19,14 +19,16 @@
     <module>vectordb-core</module>
     <module>vectordb-eval</module>
     <module>vectordb-bench</module>
+    <module>vectordb-server</module>
   </modules>
 
   <properties>
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <junit.version>5.11.4</junit.version>
+    <!-- Spring Boot's BOM also sets the JUnit, Jackson, AssertJ, and Mockito versions (ADR-0009). -->
+    <spring-boot.version>4.2.0</spring-boot.version>
+    <springdoc.version>3.2.1</springdoc.version>
     <jmh.version>1.37</jmh.version>
-    <jackson.version>2.18.2</jackson.version>
     <jspecify.version>1.0.0</jspecify.version>
     <errorprone.version>2.53.0</errorprone.version>
     <nullaway.version>0.14.4</nullaway.version>
@@ -42,11 +44,16 @@
         <version>${sqlite-jdbc.version}</version>
       </dependency>
       <dependency>
-        <groupId>org.junit</groupId>
-        <artifactId>junit-bom</artifactId>
-        <version>${junit.version}</version>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>${spring-boot.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.springdoc</groupId>
+        <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        <version>${springdoc.version}</version>
       </dependency>
       <dependency>
         <groupId>dev.vectordb</groupId>
@@ -57,11 +64,6 @@
         <groupId>dev.vectordb</groupId>
         <artifactId>vectordb-eval</artifactId>
         <version>${project.version}</version>
-      </dependency>
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-databind</artifactId>
-        <version>${jackson.version}</version>
       </dependency>
       <dependency>
         <groupId>org.jspecify</groupId>
@@ -96,6 +98,8 @@
           <configuration>
             <!-- Any compiler, Error Prone, or NullAway warning fails the build. -->
             <failOnWarning>true</failOnWarning>
+            <!-- Keeps parameter names, which Spring MVC uses for path variables (ADR-0009). -->
+            <parameters>true</parameters>
             <!-- Error Prone + NullAway (docs/engineering-standards.md, ADR-0008). -->
             <compilerArgs>
               <arg>-Xlint:all</arg>
@@ -136,6 +140,11 @@
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-shade-plugin</artifactId>
           <version>3.6.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <version>${spring-boot.version}</version>
         </plugin>
       </plugins>
     </pluginManagement>

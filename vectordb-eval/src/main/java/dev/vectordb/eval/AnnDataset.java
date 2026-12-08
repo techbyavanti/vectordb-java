@@ -22,6 +22,8 @@ import org.jspecify.annotations.Nullable;
  * @param groundTruth null when {@code base} was truncated, because the file's neighbors then refer
  *     to rows that may not be loaded
  *     <p>Equality is by identity of the arrays; instances are not used as map keys.
+ *     <p>Thread-safe when no thread changes the matrices or the ground-truth arrays, which are not
+ *     copied.
  */
 @SuppressWarnings("ArrayRecordComponent")
 public record AnnDataset(

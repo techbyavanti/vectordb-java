@@ -1,0 +1,24 @@
+{"_id": "k1", "text": "E-4021", "metadata": {"type": "keyword"}}
+{"_id": "k2", "text": "XR-202", "metadata": {"type": "keyword"}}
+{"_id": "k3", "text": "Vasquez-Holm", "metadata": {"type": "keyword"}}
+{"_id": "k4", "text": "Kestrel-9", "metadata": {"type": "keyword"}}
+{"_id": "k5", "text": "X-RateLimit-Remaining", "metadata": {"type": "keyword"}}
+{"_id": "k6", "text": "E-4102", "metadata": {"type": "keyword"}}
+{"_id": "k7", "text": "Tuyen", "metadata": {"type": "keyword"}}
+{"_id": "k8", "text": "XR-220 firmware", "metadata": {"type": "keyword"}}
+{"_id": "m1", "text": "I cannot remember my login secret", "metadata": {"type": "meaning"}}
+{"_id": "m2", "text": "my notebook is completely dead and nothing happens", "metadata": {"type": "meaning"}}
+{"_id": "m3", "text": "how do I get my money back for something I bought", "metadata": {"type": "meaning"}}
+{"_id": "m4", "text": "how long until my parcel arrives", "metadata": {"type": "meaning"}}
+{"_id": "m5", "text": "how to stop my greenery dying while I am on holiday", "metadata": {"type": "meaning"}}
+{"_id": "m6", "text": "internet keeps disconnecting", "metadata": {"type": "meaning"}}
+{"_id": "m7", "text": "my client gets throttled for sending too fast", "metadata": {"type": "meaning"}}
+{"_id": "m8", "text": "baby is coming, how much time off do I get", "metadata": {"type": "meaning"}}
+{"_id": "x1", "text": "XR-220 power pack swap", "metadata": {"type": "mixed"}}
+{"_id": "x2", "text": "E-4012 backend too slow", "metadata": {"type": "mixed"}}
+{"_id": "x3", "text": "how to switch Kestrel-9 clients to the new cluster", "metadata": {"type": "mixed"}}
+{"_id": "x4", "text": "what does Vasquez-Holm study about desert water", "metadata": {"type": "mixed"}}
+{"_id": "x5", "text": "HTTP 429 how long to wait", "metadata": {"type": "mixed"}}
+{"_id": "x6", "text": "two-factor code from the phone app", "metadata": {"type": "mixed"}}
+{"_id": "x7", "text": "laptop display flashing", "metadata": {"type": "mixed"}}
+{"_id": "x8", "text": "sourdough feeding schedule", "metadata": {"type": "mixed"}}

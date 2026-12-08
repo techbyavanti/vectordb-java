@@ -1,10 +1,10 @@
 package dev.vectordb.bench;
 
+import dev.vectordb.CollectionOptions;
 import dev.vectordb.DurableCollection;
-import dev.vectordb.DurableCollection.FilterStrategy;
-import dev.vectordb.DurableCollection.Hnsw;
-import dev.vectordb.DurableCollection.Options;
+import dev.vectordb.FilterStrategy;
 import dev.vectordb.Hit;
+import dev.vectordb.HnswOptions;
 import dev.vectordb.Metric;
 import dev.vectordb.eval.AnnDataset;
 import dev.vectordb.eval.FloatMatrix;
@@ -32,6 +32,8 @@ import org.jspecify.annotations.Nullable;
  * java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.FilterReport --datasets sift-128-euclidean
  * </pre>
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class FilterReport {
 
@@ -56,8 +58,8 @@ public final class FilterReport {
             .param("k", k)
             .param("queries", queries)
             .param("warmup queries", warmup)
-            .param("efSearch", Hnsw.DEFAULT.efSearch())
-            .param("minRows (smallest graph segment)", Hnsw.DEFAULT.minRows())
+            .param("efSearch", HnswOptions.DEFAULT.efSearch())
+            .param("minRows (smallest graph segment)", HnswOptions.DEFAULT.minRows())
             .param("filter sample rows per segment", 256)
             .note(
                 "Metadata bucket = row % 100; the filter bucket < p keeps p% of the rows and does"
@@ -74,7 +76,7 @@ public final class FilterReport {
     AnnDataset d = BenchData.load(data, name, limit, queries);
     Path dir = work.resolve(name);
     BenchCli.deleteTree(dir);
-    Options base = Options.defaults();
+    CollectionOptions base = CollectionOptions.defaults();
     double writeS = BenchData.writeDurable(d, dir, base, row -> Map.of("bucket", row % 100));
     System.err.println("dataset " + name + ": written in " + writeS + " s");
     Metric metric = Metric.parse(d.metric());
@@ -82,9 +84,10 @@ public final class FilterReport {
     for (int percent : PERCENTS) {
       Predicate<Map<String, Object>> filter =
           m -> ((Number) Objects.requireNonNull(m.get("bucket"))).intValue() < percent;
-      List<List<Hit>> exact = run(d, dir, metric, base.withHnsw(Hnsw.OFF), k, filter, 0, null);
+      List<List<Hit>> exact =
+          run(d, dir, metric, base.withHnsw(HnswOptions.OFF), k, filter, 0, null);
       for (FilterStrategy strategy : FilterStrategy.values()) {
-        Options o = base.withHnsw(Hnsw.DEFAULT.withFilterStrategy(strategy));
+        CollectionOptions o = base.withHnsw(HnswOptions.DEFAULT.withFilterStrategy(strategy));
         double[] lat = new double[d.queries().rows()];
         List<List<Hit>> got = run(d, dir, metric, o, k, filter, warmup, lat);
         Arrays.sort(lat);
@@ -109,7 +112,7 @@ public final class FilterReport {
       AnnDataset d,
       Path dir,
       Metric metric,
-      Options o,
+      CollectionOptions o,
       int k,
       Predicate<Map<String, Object>> filter,
       int warmup,

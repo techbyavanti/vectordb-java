@@ -1,0 +1,245 @@
+{
+  "title" : "HTTP load test: search throughput and latency",
+  "generated" : "2026-12-08T05:39:35.691368Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 4096,
+    "jvm_args" : [ "-Xmx4g" ]
+  },
+  "params" : {
+    "dataset" : "BEIR fiqa (57638 documents, BAAI/bge-base-en-v1.5)",
+    "dim" : 768,
+    "k" : 10,
+    "queries (cycled)" : 648,
+    "warmup s" : 5,
+    "measure s" : 20,
+    "server heap" : "-Xmx4g"
+  },
+  "results" : [ {
+    "operation" : "upsert (batches of 500)",
+    "clients" : 1,
+    "records/s" : 3207.591868451273,
+    "seconds" : 17.969243708,
+    "threads" : "platform"
+  }, {
+    "threads" : "platform",
+    "operation" : "search vector",
+    "clients" : 1,
+    "QPS" : 24.65,
+    "p50 ms" : 39.456542,
+    "p95 ms" : 45.576,
+    "p99 ms" : 57.615042,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search vector",
+    "clients" : 4,
+    "QPS" : 105.4,
+    "p50 ms" : 37.524625,
+    "p95 ms" : 38.689625,
+    "p99 ms" : 45.308917,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search vector",
+    "clients" : 16,
+    "QPS" : 221.5,
+    "p50 ms" : 70.175875,
+    "p95 ms" : 98.773083,
+    "p99 ms" : 120.318208,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search vector",
+    "clients" : 64,
+    "QPS" : 220.75,
+    "p50 ms" : 282.326041,
+    "p95 ms" : 409.95125,
+    "p99 ms" : 504.802959,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search keyword",
+    "clients" : 1,
+    "QPS" : 9.25,
+    "p50 ms" : 106.658083,
+    "p95 ms" : 167.6825,
+    "p99 ms" : 241.024542,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search keyword",
+    "clients" : 4,
+    "QPS" : 32.35,
+    "p50 ms" : 120.086834,
+    "p95 ms" : 197.211667,
+    "p99 ms" : 252.628542,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search keyword",
+    "clients" : 16,
+    "QPS" : 51.2,
+    "p50 ms" : 309.139875,
+    "p95 ms" : 398.444334,
+    "p99 ms" : 441.284334,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search keyword",
+    "clients" : 64,
+    "QPS" : 48.5,
+    "p50 ms" : 1237.082583,
+    "p95 ms" : 1378.1455,
+    "p99 ms" : 1438.225334,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search hybrid",
+    "clients" : 1,
+    "QPS" : 6.75,
+    "p50 ms" : 143.230875,
+    "p95 ms" : 218.038292,
+    "p99 ms" : 264.087458,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search hybrid",
+    "clients" : 4,
+    "QPS" : 25.7,
+    "p50 ms" : 152.711,
+    "p95 ms" : 231.044584,
+    "p99 ms" : 288.591791,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search hybrid",
+    "clients" : 16,
+    "QPS" : 44.55,
+    "p50 ms" : 349.916042,
+    "p95 ms" : 480.986709,
+    "p99 ms" : 542.463334,
+    "errors" : 0
+  }, {
+    "threads" : "platform",
+    "operation" : "search hybrid",
+    "clients" : 64,
+    "QPS" : 42.5,
+    "p50 ms" : 1400.874542,
+    "p95 ms" : 1604.199625,
+    "p99 ms" : 2655.279625,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search vector",
+    "clients" : 1,
+    "QPS" : 25.7,
+    "p50 ms" : 38.304,
+    "p95 ms" : 40.387417,
+    "p99 ms" : 43.219125,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search vector",
+    "clients" : 4,
+    "QPS" : 105.6,
+    "p50 ms" : 37.423125,
+    "p95 ms" : 38.220167,
+    "p99 ms" : 45.724791,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search vector",
+    "clients" : 16,
+    "QPS" : 227.4,
+    "p50 ms" : 69.250666,
+    "p95 ms" : 86.948709,
+    "p99 ms" : 105.953291,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search vector",
+    "clients" : 64,
+    "QPS" : 226.3,
+    "p50 ms" : 274.65225,
+    "p95 ms" : 326.81975,
+    "p99 ms" : 433.036417,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search keyword",
+    "clients" : 1,
+    "QPS" : 9.1,
+    "p50 ms" : 107.917917,
+    "p95 ms" : 163.816417,
+    "p99 ms" : 223.016458,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search keyword",
+    "clients" : 4,
+    "QPS" : 32.5,
+    "p50 ms" : 120.800042,
+    "p95 ms" : 193.545083,
+    "p99 ms" : 243.831958,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search keyword",
+    "clients" : 16,
+    "QPS" : 50.5,
+    "p50 ms" : 309.952792,
+    "p95 ms" : 401.504417,
+    "p99 ms" : 453.015708,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search keyword",
+    "clients" : 64,
+    "QPS" : 48.55,
+    "p50 ms" : 1232.031041,
+    "p95 ms" : 1368.070959,
+    "p99 ms" : 1455.860542,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search hybrid",
+    "clients" : 1,
+    "QPS" : 6.75,
+    "p50 ms" : 145.300667,
+    "p95 ms" : 213.997208,
+    "p99 ms" : 263.377042,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search hybrid",
+    "clients" : 4,
+    "QPS" : 25.9,
+    "p50 ms" : 151.769917,
+    "p95 ms" : 223.94375,
+    "p99 ms" : 280.5875,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search hybrid",
+    "clients" : 16,
+    "QPS" : 45.25,
+    "p50 ms" : 344.303125,
+    "p95 ms" : 466.879209,
+    "p99 ms" : 539.287334,
+    "errors" : 0
+  }, {
+    "threads" : "virtual",
+    "operation" : "search hybrid",
+    "clients" : 64,
+    "QPS" : 43.35,
+    "p50 ms" : 1383.565458,
+    "p95 ms" : 1500.314625,
+    "p99 ms" : 1579.252042,
+    "errors" : 0
+  } ],
+  "notes" : [ "Closed loop: each client sends its next request when the previous response arrives. Client and server run on the same machine and share its CPUs.", "The server runs twice on the same data directory: Tomcat platform threads, then virtual threads (spring.threads.virtual.enabled), in the same run.", "Search is exact (collections of this size have no graphs, ADR-0004)." ]
+}

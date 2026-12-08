@@ -11,6 +11,8 @@ import java.util.Map;
  *
  * <p>Usage: {@code EvalCli <qrels> <run>}. Used by {@code scripts/eval/crosscheck_metrics.py} to
  * compare these metrics with {@code pytrec_eval}.
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class EvalCli {
 

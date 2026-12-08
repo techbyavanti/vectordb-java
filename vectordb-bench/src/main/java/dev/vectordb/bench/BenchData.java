@@ -1,5 +1,6 @@
 package dev.vectordb.bench;
 
+import dev.vectordb.CollectionOptions;
 import dev.vectordb.DurableCollection;
 import dev.vectordb.Metric;
 import dev.vectordb.VectorCollection;
@@ -15,7 +16,11 @@ import java.util.Map;
 import java.util.Random;
 import java.util.function.IntFunction;
 
-/** Loads benchmark datasets and builds collections from them. */
+/**
+ * Loads benchmark datasets and builds collections from them.
+ *
+ * <p>Stateless and thread-safe.
+ */
 public final class BenchData {
 
   /** Name of the built-in synthetic dataset: Gaussian vectors, the original baseline workload. */
@@ -102,17 +107,14 @@ public final class BenchData {
    *
    * @return seconds from open to the end of close
    */
-  public static double writeDurable(AnnDataset ds, Path dir, DurableCollection.Options options)
+  public static double writeDurable(AnnDataset ds, Path dir, CollectionOptions options)
       throws IOException {
     return writeDurable(ds, dir, options, row -> Map.of());
   }
 
-  /** As {@link #writeDurable(AnnDataset, Path, DurableCollection.Options)}, with metadata. */
+  /** As {@link #writeDurable(AnnDataset, Path, CollectionOptions)}, with metadata. */
   public static double writeDurable(
-      AnnDataset ds,
-      Path dir,
-      DurableCollection.Options options,
-      IntFunction<Map<String, Object>> metadata)
+      AnnDataset ds, Path dir, CollectionOptions options, IntFunction<Map<String, Object>> metadata)
       throws IOException {
     FloatMatrix m = ds.base();
     long t0 = System.nanoTime();

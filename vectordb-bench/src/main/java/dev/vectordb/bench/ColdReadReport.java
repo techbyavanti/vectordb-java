@@ -1,10 +1,11 @@
 package dev.vectordb.bench;
 
+import dev.vectordb.CollectionOptions;
 import dev.vectordb.DurableCollection;
-import dev.vectordb.DurableCollection.Options;
-import dev.vectordb.DurableCollection.Storage;
 import dev.vectordb.Hit;
+import dev.vectordb.HnswOptions;
 import dev.vectordb.Metric;
+import dev.vectordb.VectorStorage;
 import dev.vectordb.eval.AnnDataset;
 import dev.vectordb.eval.FloatMatrix;
 import dev.vectordb.eval.Metrics;
@@ -28,6 +29,8 @@ import java.util.Map;
  * java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.ColdReadReport --datasets sift-128-euclidean,glove-100-angular
  * </pre>
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class ColdReadReport {
 
@@ -47,8 +50,8 @@ public final class ColdReadReport {
         new Report("Cold-read search: float32 and int8")
             .param("k", k)
             .param("queries", queries)
-            .param("int8 oversample", Options.DEFAULT_OVERSAMPLE)
-            .param("memtable limit", Options.defaults().memtableLimit())
+            .param("int8 oversample", CollectionOptions.DEFAULT_OVERSAMPLE)
+            .param("memtable limit", CollectionOptions.defaults().memtableLimit())
             .note(
                 "Cold: before each query, every segment file is dropped from the page cache with"
                     + " msync(MS_INVALIDATE), and mincore confirms that no page is left. The search"
@@ -72,14 +75,14 @@ public final class ColdReadReport {
         System.err.println("dataset " + name + ": brute-force ground truth");
         truth = BenchData.bruteForce(d, k);
       }
-      for (Storage storage : Storage.values()) {
+      for (VectorStorage storage : VectorStorage.values()) {
         Path dir = work.resolve(name + "-" + storage.name().toLowerCase(Locale.ROOT));
         BenchCli.deleteTree(dir);
         // Exact search: these reports measure scans, not the HNSW index.
-        Options o =
-            Options.defaults()
-                .withStorage(storage, Options.DEFAULT_OVERSAMPLE)
-                .withHnsw(DurableCollection.Hnsw.OFF);
+        CollectionOptions o =
+            CollectionOptions.defaults()
+                .withStorage(storage, CollectionOptions.DEFAULT_OVERSAMPLE)
+                .withHnsw(HnswOptions.OFF);
         System.err.println("dataset " + name + ", " + storage + ": writing");
         double buildS = BenchData.writeDurable(d, dir, o);
         Map<String, Object> row = measure(d, truth, dir, o, k);
@@ -94,7 +97,7 @@ public final class ColdReadReport {
   }
 
   private static Map<String, Object> measure(
-      AnnDataset d, int[][] truth, Path dir, Options o, int k) throws IOException {
+      AnnDataset d, int[][] truth, Path dir, CollectionOptions o, int k) throws IOException {
     FloatMatrix qs = d.queries();
     int nq = qs.rows();
     double[] cold = new double[nq];

@@ -1,0 +1,9 @@
+.git
+.venv
+data
+benchmarks
+docs
+scripts
+**/target
+*.md
+!README.md

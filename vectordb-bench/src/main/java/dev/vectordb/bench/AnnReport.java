@@ -1,10 +1,11 @@
 package dev.vectordb.bench;
 
-import dev.vectordb.DurableCollection.Hnsw;
-import dev.vectordb.DurableCollection.Options;
+import dev.vectordb.CollectionOptions;
+import dev.vectordb.HnswOptions;
 import dev.vectordb.eval.AnnDataset;
 import dev.vectordb.eval.Report;
 import dev.vectordb.storage.Segment;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -21,6 +22,8 @@ import java.util.Objects;
  * java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.AnnReport --datasets sift-128-euclidean
  * </pre>
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class AnnReport {
 
@@ -38,15 +41,15 @@ public final class AnnReport {
         Arrays.stream(opt.getOrDefault("ef", "10,20,40,80,160,320").split(","))
             .mapToInt(Integer::parseInt)
             .toArray();
-    Hnsw hnsw =
-        new Hnsw(
-            Integer.parseInt(opt.getOrDefault("m", Integer.toString(Hnsw.DEFAULT.m()))),
+    HnswOptions hnsw =
+        new HnswOptions(
+            Integer.parseInt(opt.getOrDefault("m", Integer.toString(HnswOptions.DEFAULT.m()))),
             Integer.parseInt(
-                opt.getOrDefault("efc", Integer.toString(Hnsw.DEFAULT.efConstruction()))),
-            Hnsw.DEFAULT.efSearch(),
+                opt.getOrDefault("efc", Integer.toString(HnswOptions.DEFAULT.efConstruction()))),
+            HnswOptions.DEFAULT.efSearch(),
             Integer.parseInt(
-                opt.getOrDefault("min-rows", Integer.toString(Hnsw.DEFAULT.minRows()))),
-            Hnsw.DEFAULT.filterStrategy());
+                opt.getOrDefault("min-rows", Integer.toString(HnswOptions.DEFAULT.minRows()))),
+            HnswOptions.DEFAULT.filterStrategy());
     Path work = Path.of(opt.getOrDefault("work", "target/ann-work"));
     Path out = Path.of(opt.getOrDefault("out", "benchmarks/reports"));
     String reportName = opt.getOrDefault("name", "hnsw");
@@ -61,7 +64,7 @@ public final class AnnReport {
             .param("M", hnsw.m())
             .param("efConstruction", hnsw.efConstruction())
             .param("minRows (smallest graph segment)", hnsw.minRows())
-            .param("memtable limit", Options.defaults().memtableLimit())
+            .param("memtable limit", CollectionOptions.defaults().memtableLimit())
             .param("seed", 42)
             .note(
                 "Each dataset is written to one DurableCollection in batches of 1,000; flushes and"
@@ -88,14 +91,15 @@ public final class AnnReport {
       }
       Path dir = work.resolve(name);
       BenchCli.deleteTree(dir);
-      Options build = Options.defaults().withHnsw(hnsw);
+      CollectionOptions build = CollectionOptions.defaults().withHnsw(hnsw);
       System.err.println("dataset " + name + ": writing with graphs");
       double writeS = BenchData.writeDurable(d, dir, build);
       Map<String, Object> layout = layout(dir, hnsw);
       System.err.println("dataset " + name + ": layout " + layout);
 
       Map<String, Object> exact =
-          QuantizationReport.measure(d, truth, dir, build.withHnsw(Hnsw.OFF), k, warmup, writeS);
+          QuantizationReport.measure(
+              d, truth, dir, build.withHnsw(HnswOptions.OFF), k, warmup, writeS);
       double exactP50 = (double) Objects.requireNonNull(exact.get("p50 ms"));
       report.row(row(name, "exact", exact, exactP50, writeS, layout, k));
       for (int ef : efs) {
@@ -135,7 +139,7 @@ public final class AnnReport {
   }
 
   /** Segments, graph segments, rows outside graphs, and level-0 graph size. */
-  private static Map<String, Object> layout(Path dir, Hnsw hnsw) throws java.io.IOException {
+  private static Map<String, Object> layout(Path dir, HnswOptions hnsw) throws IOException {
     int segments = 0;
     int graphs = 0;
     long graphRows = 0;

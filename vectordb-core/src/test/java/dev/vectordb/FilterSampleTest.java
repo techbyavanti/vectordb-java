@@ -15,7 +15,7 @@ class FilterSampleTest {
    */
   @Test
   void sampleDoesNotAliasWithPeriodicRows() {
-    int[] sample = DurableCollection.sampleRows(640_000, 256, 7);
+    int[] sample = SegmentSearch.sampleRows(640_000, 256, 7);
     assertEquals(256, sample.length);
     long hits = java.util.Arrays.stream(sample).filter(r -> r % 100 == 0).count();
     assertTrue(hits <= 12, "about 1% of 256 rows, got " + hits);
@@ -26,7 +26,7 @@ class FilterSampleTest {
   @Test
   void sampleIsRepeatableAndCoversSmallSegments() {
     assertArrayEquals(
-        DurableCollection.sampleRows(50_000, 256, 3), DurableCollection.sampleRows(50_000, 256, 3));
-    assertArrayEquals(new int[] {0, 1, 2}, DurableCollection.sampleRows(3, 256, 3));
+        SegmentSearch.sampleRows(50_000, 256, 3), SegmentSearch.sampleRows(50_000, 256, 3));
+    assertArrayEquals(new int[] {0, 1, 2}, SegmentSearch.sampleRows(3, 256, 3));
   }
 }

@@ -208,3 +208,29 @@ A new phase adds a new section.
 - **Action:** The benchmark showed AUTO at 1% taking 123 ms, the cost of in-graph filtering, while exact took 72 ms. The 640,000-row segment had a stride of 2,500, a multiple of 100, and the benchmark metadata was `bucket = row % 100` in write order. So every sampled row had the same bucket, and the estimate was 0% or 100%, never 1%. I replaced the stride with 256 rows drawn at random, with the segment ID as the seed so that a query is repeatable, added a test on periodic rows, and measured again.
 - **Result:** AUTO at 1% took 72.6 ms (exact) and followed the faster strategy at every measured selectivity. The corrected estimates also changed post-filtering from slow to the lowest p50, which showed that its first numbers were wrong for the same reason.
 - **Reflection:** Real data is often ordered (by time, by ID, by tenant), so a fixed stride is a correlated sample. A benchmark with a known, structured distribution found the bug; random synthetic metadata would have hidden it. I now use seeded random samples for every estimate.
+
+### L23. A standard default is a starting point, not a result
+
+- **Situation:** Hybrid search used Reciprocal Rank Fusion with `k = 60` and equal weights, the constant of Cormack et al. and the Elasticsearch default. ADR-0006 said that the BEIR results decide.
+- **Task:** Measure vector, keyword (BM25), and hybrid search on BEIR SciFact, NFCorpus, and FiQA with BGE-base embeddings, and choose the fusion defaults.
+- **Action:** I first checked the single modes against published BEIR numbers (BM25 on FiQA: 0.234 here, 0.236 published). Equal-weight RRF was worse than vector search alone on all three sets, by 0.006 to 0.052 nDCG@10. I added list weights, as in Elasticsearch and Qdrant, and swept the keyword weight. To limit overfitting to the test queries, I checked that a choice made on any two datasets is also good on the third.
+- **Result:** RRF `k = 10` with keyword weight 0.4 was better than vector search alone on all three sets (+0.001 to +0.014). Each two-dataset choice selected 0.4, which was also the best value, or within 0.0003 of it, on the third set. It became the default.
+- **Reflection:** Equal weights assume that both lists are equally good. A strong embedding model breaks that assumption, and the best weight depends on the model. A default from another system needs a measurement on this system before I keep it. The gain is small, so the measurement also showed that hybrid search is mostly for exact-term queries, not for general relevance.
+
+## Phase 3: Service and release
+
+### L24. An error handler that throws hides the error it handles
+
+- **Situation:** The service maps every error to RFC 9457 Problem Details with a `code` field, in one `@RestControllerAdvice` (ADR-0009).
+- **Task:** Make validation errors return `validation_failed` with a list of the invalid fields.
+- **Action:** The end-to-end test got status 400 with an empty body and no content type. The handler set the problem properties with `Map.of(...)` and then added the field list with `setProperty`, which threw `UnsupportedOperationException` on the immutable map. Spring then fell back to its default resolver, which sends a bare 400. I changed the handler to set each property with `setProperty`. Two more fixes came from the same test: without `-parameters`, path variables had no names (and the class files were rebuilt only by a clean build), and `@Validated` on a controller made Spring throw `ConstraintViolationException` instead of the MVC exception that the handler maps.
+- **Result:** All 16 error codes return Problem Details with their `code`. The tests check the status and the code of each one, and the content type of every client error.
+- **Reflection:** A wrong status code is easy to see, but a correct status with the wrong body is not. The tests check the content type and the `code` field, not only the status, and that check found all three problems.
+
+### L25. A load test finds the lock that a unit test cannot
+
+- **Situation:** Keyword search ran on the writer's SQLite connection and took the writer lock (ADR-0006). The in-process benchmarks ran one query at a time, so the lock never showed.
+- **Task:** Measure the HTTP service with 1 to 64 clients on BEIR FiQA (plan Phase 3 item 8).
+- **Action:** A short trial run showed vector search scaling from 24.8 to 200 QPS with 8 clients, but keyword search falling from 8.5 to 7.0 QPS and hybrid search staying at about 7 QPS. Every keyword search waited for the one lock. I read Chroma's SQLite pool (one read connection per thread), and added a bounded pool of read-only connections instead, because per-thread connections are not bounded with virtual threads. A new test runs four keyword-search threads during 400 upserts.
+- **Result:** Keyword search reached 51.2 QPS at 16 clients and hybrid search 44.5 QPS, about 7 times more than before. I also tested an FTS5 `optimize`; it did not change the single-query time (77.8 against 78.7 ms), because a common query matches almost all documents.
+- **Reflection:** A lock is correct at any load and slow only under concurrency, so only a concurrent measurement shows its cost. The load test belongs to the plan of every service, and a "known limitation" in an ADR should get a measurement before it is accepted.

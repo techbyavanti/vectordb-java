@@ -7,6 +7,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.function.Predicate;
@@ -49,7 +50,7 @@ public final class VectorCollection {
       throw new IllegalArgumentException("dim must be at least 1");
     }
     this.dim = dim;
-    this.metric = java.util.Objects.requireNonNull(metric, "metric");
+    this.metric = Objects.requireNonNull(metric, "metric");
   }
 
   public int dim() {
@@ -115,10 +116,7 @@ public final class VectorCollection {
       throw new IllegalArgumentException("k must be at least 1");
     }
     checkVector(query, "query");
-    float[] q = query.clone();
-    if (metric == Metric.COSINE) {
-      VectorMath.normalizeInPlace(q);
-    }
+    float[] q = metric.prepare(query);
     float qq = VectorMath.dot(q, q);
 
     PriorityQueue<Scored> heap = new PriorityQueue<>(Comparator.comparingDouble(Scored::score));
@@ -178,10 +176,7 @@ public final class VectorCollection {
   }
 
   private void apply(VectorRecord r) {
-    float[] v = r.vector().clone();
-    if (metric == Metric.COSINE) {
-      VectorMath.normalizeInPlace(v);
-    }
+    float[] v = metric.prepare(r.vector());
     Integer existing = rowOf.get(r.id());
     int row;
     if (existing == null) {

@@ -27,6 +27,8 @@ import org.openjdk.jmh.annotations.Warmup;
  * java -jar vectordb-bench/target/benchmarks.jar ExactSearchBench \
  *     -p dataset=sift-128-euclidean -p limit=100000 -jvmArgs "-Xmx4g -Dvectordb.data=data"
  * </pre>
+ *
+ * <p>JMH state with {@code Scope.Benchmark}: set up once, then only read by the benchmark threads.
  */
 @BenchmarkMode(Mode.SampleTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)

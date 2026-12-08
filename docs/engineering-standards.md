@@ -53,6 +53,22 @@ The build must have zero compiler, Error Prone, and Maven warnings. The compiler
 7. Every public class states in its Javadoc whether it is thread-safe.
 8. The core code imports only JDK and JSpecify packages. Its one runtime dependency is the SQLite JDBC driver, used only through `java.sql` (ADR-0007) **[build: ArchUnit]**.
 
+### Clean code and SOLID
+
+1. **Open-closed principle.** Add a variant (a metric, a filter strategy, a schema version, a query mode) by adding a type or a constant, not by editing a `switch` or an `if` chain in many places.
+   - Put behavior that depends on a variant in the variant: enum constants with fields or methods (`Metric`), or one class for each strategy behind an interface (`FilterStrategy` and `GraphFilter`).
+   - Derive values from the variants. For example, the schema version is the number of migrations.
+   - A `switch` is allowed over a sealed type or a fixed file format: the compiler checks that it is exhaustive.
+2. **Single responsibility.** A class has one reason to change. When a class passes about 500 lines, or mixes concerns (for example, search and storage, or configuration and behavior), split it. `DurableCollection` keeps the write path and the locking; segment search, new segments, and options are separate classes.
+3. **No duplication.** When two methods repeat the same steps (for example, flush and compaction both write a segment), move the steps into one class.
+4. **Small methods.** A method does one thing at one level of detail. Name helper methods after what they do.
+5. **Configuration is data.** Options are immutable records with validation in the compact constructor and `with...` methods for changes. Each public configuration type has its own file.
+6. **No flag arguments in public APIs.** Use an enum or a separate method. A `boolean` parameter is allowed in package-private hot paths, where it is computed once per query.
+7. **Tell, don't ask.** Ask an object for its behavior (`metric.prepare(vector)`), not for its identity (`metric == Metric.COSINE`).
+8. **Dependency direction.** Low-level packages (`index`, `storage`) do not depend on the API package. ArchUnit checks this **[build]**.
+9. **No ignored exceptions.** A `catch` block handles the exception, stores it for a later caller, or throws it again. A comment alone is not handling.
+10. **Imports, not qualified names.** Do not write `java.util.Objects.requireNonNull` in code; import the type.
+
 ### Performance-critical code (scoring, graph search, I/O)
 
 1. Do not allocate objects in the inner loop.

@@ -1,8 +1,8 @@
 package dev.vectordb.bench;
 
+import dev.vectordb.CollectionOptions;
+import dev.vectordb.Durability;
 import dev.vectordb.DurableCollection;
-import dev.vectordb.DurableCollection.Durability;
-import dev.vectordb.DurableCollection.Options;
 import dev.vectordb.Metric;
 import dev.vectordb.VectorRecord;
 import dev.vectordb.eval.Report;
@@ -24,6 +24,8 @@ import java.util.Random;
  * java -Xmx4g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.WriteThroughputReport --records 20000 --dim 128
  * </pre>
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class WriteThroughputReport {
 
@@ -42,7 +44,7 @@ public final class WriteThroughputReport {
     Path out = Path.of(opt.getOrDefault("out", "benchmarks/reports"));
 
     List<VectorRecord> data = records(records, dim, 42);
-    Options base = Options.defaults();
+    CollectionOptions base = CollectionOptions.defaults();
     Report report =
         new Report("Write throughput with group commit")
             .param("records per run", records)
@@ -67,7 +69,7 @@ public final class WriteThroughputReport {
     // JIT warm-up run, not reported.
     run(data.subList(0, Math.min(records, 5_000)), 100, base, work.resolve("warmup"));
     for (Durability durability : Durability.values()) {
-      Options o = base.withDurability(durability, interval);
+      CollectionOptions o = base.withDurability(durability, interval);
       for (int batch : batchSizes) {
         Map<String, Object> row = run(data, batch, o, work.resolve(durability + "-" + batch));
         System.err.println(row);
@@ -80,7 +82,8 @@ public final class WriteThroughputReport {
   }
 
   private static Map<String, Object> run(
-      List<VectorRecord> data, int batchSize, Options options, Path dir) throws IOException {
+      List<VectorRecord> data, int batchSize, CollectionOptions options, Path dir)
+      throws IOException {
     BenchCli.deleteTree(dir);
     int dim = data.getFirst().vector().length;
     int batches = (data.size() + batchSize - 1) / batchSize;

@@ -1,8 +1,8 @@
 package dev.vectordb.bench;
 
-import dev.vectordb.DurableCollection;
-import dev.vectordb.DurableCollection.Options;
-import dev.vectordb.DurableCollection.Storage;
+import dev.vectordb.CollectionOptions;
+import dev.vectordb.HnswOptions;
+import dev.vectordb.VectorStorage;
 import dev.vectordb.eval.AnnDataset;
 import dev.vectordb.eval.Report;
 import java.nio.file.Path;
@@ -22,6 +22,8 @@ import java.util.Objects;
  * java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.Phase1Report --datasets sift-128-euclidean,glove-100-angular
  * </pre>
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class Phase1Report {
 
@@ -44,8 +46,8 @@ public final class Phase1Report {
             .param("warmup queries", warmup)
             .param("threads", 1)
             .param("row limit", "all")
-            .param("memtable limit", Options.defaults().memtableLimit())
-            .param("int8 oversample", Options.DEFAULT_OVERSAMPLE)
+            .param("memtable limit", CollectionOptions.defaults().memtableLimit())
+            .param("int8 oversample", CollectionOptions.DEFAULT_OVERSAMPLE)
             .note(
                 "Phase 0 = the in-memory VectorCollection (BaselineReport code), measured in this"
                     + " run just before Phase 1. Phase 1 = DurableCollection: written in batches of"
@@ -67,14 +69,14 @@ public final class Phase1Report {
       }
       System.err.println("dataset " + name + ": Phase 0 in-memory scan");
       double base = (double) Objects.requireNonNull(BaselineReport.run(d, k, warmup).get("p50 ms"));
-      for (Storage storage : Storage.values()) {
+      for (VectorStorage storage : VectorStorage.values()) {
         Path dir = work.resolve(name + "-" + storage.name().toLowerCase(Locale.ROOT));
         BenchCli.deleteTree(dir);
         // Exact search: these reports measure scans, not the HNSW index.
-        Options o =
-            Options.defaults()
-                .withStorage(storage, Options.DEFAULT_OVERSAMPLE)
-                .withHnsw(DurableCollection.Hnsw.OFF);
+        CollectionOptions o =
+            CollectionOptions.defaults()
+                .withStorage(storage, CollectionOptions.DEFAULT_OVERSAMPLE)
+                .withHnsw(HnswOptions.OFF);
         double buildS = BenchData.writeDurable(d, dir, o);
         Map<String, Object> m = QuantizationReport.measure(d, truth, dir, o, k, warmup, buildS);
         BenchCli.deleteTree(dir);

@@ -1,18 +1,23 @@
 package dev.vectordb.bench;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.vectordb.CollectionOptions;
 import dev.vectordb.DurableCollection;
-import dev.vectordb.DurableCollection.Hnsw;
-import dev.vectordb.DurableCollection.Options;
+import dev.vectordb.FusionOptions;
 import dev.vectordb.Hit;
+import dev.vectordb.HnswOptions;
 import dev.vectordb.Metric;
 import dev.vectordb.Rrf;
 import dev.vectordb.VectorRecord;
 import dev.vectordb.eval.BeirDataset;
 import dev.vectordb.eval.FloatMatrix;
 import dev.vectordb.eval.Metrics;
+import dev.vectordb.eval.Qrels;
 import dev.vectordb.eval.Report;
 import dev.vectordb.eval.Run;
 import dev.vectordb.eval.VecsIO;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -22,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -33,10 +39,14 @@ import org.jspecify.annotations.Nullable;
  * java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
  *     dev.vectordb.bench.HybridReport --datasets scifact,nfcorpus,fiqa
  * </pre>
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class HybridReport {
 
   private static final int DEPTH = 100;
+  private static final String ALL = "all";
+  private static final FusionOptions DEF = FusionOptions.DEFAULT;
   private static final int[] RRF_K = {10, 30, 60, 100};
   private static final int[] CANDIDATES = {100, 200, 400};
 
@@ -92,7 +102,7 @@ public final class HybridReport {
 
       Path col = work.resolve(name);
       BenchCli.deleteTree(col);
-      Options o = Options.defaults().withHnsw(Hnsw.OFF);
+      CollectionOptions o = CollectionOptions.defaults().withHnsw(HnswOptions.OFF);
       try (DurableCollection c = DurableCollection.open(col, docs.dim(), Metric.COSINE, o)) {
         List<VectorRecord> batch = new ArrayList<>(1000);
         for (int i = 0; i < docs.rows(); i++) {
@@ -123,18 +133,37 @@ public final class HybridReport {
               c.searchKeyword(q.getValue(), Arrays.stream(CANDIDATES).max().orElseThrow(), null));
           klat[qi++] = (System.nanoTime() - s) / 1e6;
         }
-        report.row(row(name, "vector", "-", "-", "-", top(vector, DEPTH), d, vlat));
-        report.row(row(name, "keyword", "-", "-", "-", top(keyword, DEPTH), d, klat));
+        Map<String, List<String>> vtop = top(vector, DEPTH);
+        Map<String, List<String>> ktop = top(keyword, DEPTH);
+        Map<String, List<String>> hdefault =
+            fuse(d, vector, keyword, DEF.rrfK(), DEF.candidateK(), DEF.keywordWeight());
+        report.row(row(name, ALL, "vector", "-", "-", "-", vtop, d.qrels(), vlat));
+        report.row(row(name, ALL, "keyword", "-", "-", "-", ktop, d.qrels(), klat));
+        for (Map.Entry<String, Qrels> t : qrelsByType(dir, d.qrels()).entrySet()) {
+          report.row(row(name, t.getKey(), "vector", "-", "-", "-", vtop, t.getValue(), null));
+          report.row(row(name, t.getKey(), "keyword", "-", "-", "-", ktop, t.getValue(), null));
+          report.row(
+              row(
+                  name,
+                  t.getKey(),
+                  "hybrid",
+                  DEF.rrfK(),
+                  DEF.candidateK(),
+                  DEF.keywordWeight(),
+                  hdefault,
+                  t.getValue(),
+                  null));
+        }
         for (int rrfK : RRF_K) {
           for (int cand : CANDIDATES) {
             Map<String, List<String>> fused = fuse(d, vector, keyword, rrfK, cand, 1);
-            report.row(row(name, "hybrid", rrfK, cand, 1.0, fused, d, null));
+            report.row(row(name, ALL, "hybrid", rrfK, cand, 1.0, fused, d.qrels(), null));
           }
         }
-        for (int rrfK : new int[] {10, Rrf.DEFAULT_K}) {
+        for (int rrfK : new int[] {10, 60}) {
           for (double w : KEYWORD_WEIGHTS) {
             Map<String, List<String>> fused = fuse(d, vector, keyword, rrfK, CANDIDATES[0], w);
-            report.row(row(name, "hybrid", rrfK, CANDIDATES[0], w, fused, d, null));
+            report.row(row(name, ALL, "hybrid", rrfK, CANDIDATES[0], w, fused, d.qrels(), null));
           }
         }
       }
@@ -159,18 +188,43 @@ public final class HybridReport {
     return fused;
   }
 
+  /**
+   * Judgments split by the {@code type} in each query's metadata, or an empty map when the queries
+   * have no types (the BEIR sets). The hand-built smoke set has types (ADR-0006).
+   */
+  private static Map<String, Qrels> qrelsByType(Path dir, Qrels all) throws IOException {
+    Map<String, Map<String, Map<String, Integer>>> byType = new TreeMap<>();
+    ObjectMapper json = new ObjectMapper();
+    for (String line : Files.readAllLines(dir.resolve("queries.jsonl"))) {
+      if (line.isBlank()) {
+        continue;
+      }
+      JsonNode q = json.readTree(line);
+      String type = q.path("metadata").path("type").asText("");
+      Map<String, Integer> rels = all.asMap().get(q.path("_id").asText());
+      if (!type.isEmpty() && rels != null) {
+        byType.computeIfAbsent(type, t -> new LinkedHashMap<>()).put(q.path("_id").asText(), rels);
+      }
+    }
+    Map<String, Qrels> out = new LinkedHashMap<>();
+    byType.forEach((t, m) -> out.put(t, new Qrels(m)));
+    return out;
+  }
+
   private static Map<String, Object> row(
       String name,
+      String queryType,
       String mode,
       Object rrfK,
       Object cand,
       Object keywordWeight,
       Map<String, List<String>> ranked,
-      BeirDataset d,
+      Qrels qrels,
       double @Nullable [] lat) {
-    Metrics.Evaluation e = Metrics.evaluate(Run.fromRankedIds(ranked), d.qrels());
+    Metrics.Evaluation e = Metrics.evaluate(Run.fromRankedIds(ranked), qrels);
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("dataset", name);
+    row.put("query type", queryType);
     row.put("queries", e.queries());
     row.put("mode", mode);
     row.put("rrf k", rrfK);

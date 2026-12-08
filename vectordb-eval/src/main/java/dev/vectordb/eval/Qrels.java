@@ -13,6 +13,8 @@ import java.util.regex.Pattern;
 /**
  * Relevance judgments: query ID to (document ID to graded relevance). A relevance of 0 or less
  * means "judged not relevant".
+ *
+ * <p>Immutable and thread-safe.
  */
 public final class Qrels {
 

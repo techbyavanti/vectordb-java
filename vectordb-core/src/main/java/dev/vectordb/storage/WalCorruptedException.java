@@ -6,6 +6,8 @@ import java.nio.file.Path;
 /**
  * A write-ahead log file has a bad frame that is not a torn last frame. The collection does not
  * open, because replay would lose acknowledged writes in silence.
+ *
+ * <p>Like other exceptions, not meant to be shared between threads.
  */
 public final class WalCorruptedException extends IOException {
 

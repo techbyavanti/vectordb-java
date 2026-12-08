@@ -6,6 +6,8 @@ import java.util.Objects;
 /**
  * A dense row-major matrix of floats: {@code rows} vectors of length {@code dim}. Equality is by
  * identity of {@code data}; instances are not used as map keys.
+ *
+ * <p>Thread-safe when no thread changes the array, which is not copied.
  */
 @SuppressWarnings("ArrayRecordComponent")
 public record FloatMatrix(float[] data, int rows, int dim) {

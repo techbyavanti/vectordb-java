@@ -9,13 +9,16 @@ Vector search finds records with a similar meaning. It can miss exact terms, suc
 
 ## Open-source designs compared
 
-Sources read on 2026-12-07: SQLite `ext/fts5/fts5_aux.c` (the `bm25()` function) and the FTS5 documentation; the Elasticsearch RRF retriever reference; the Qdrant hybrid-query documentation; the Weaviate hybrid-search documentation. Chroma's schema (ADR-0003) was read on 2026-12-06.
+Sources read on 2026-12-07: SQLite `ext/fts5/fts5_aux.c` (the `bm25()` function) and the FTS5 documentation; the Elasticsearch RRF retriever reference and the Elastic weighted-RRF article; the Qdrant hybrid-query documentation and its hybrid-search tuning guide; the Weaviate hybrid-search documentation. Chroma's schema (ADR-0003) was read on 2026-12-06.
 
 | Topic | Elasticsearch | Qdrant | Weaviate | Chroma | This project |
 |---|---|---|---|---|---|
 | Keyword index | Lucene, BM25 | Sparse vectors | Inverted index, BM25 | FTS5 table (trigram tokenizer), used as a `$contains` filter, not for ranking | FTS5, ranked with `bm25()` |
-| Fusion | `rrf` retriever, `rank_constant` default 60 | `fusion: rrf` over prefetch lists | `relativeScoreFusion` (default from 1.24, normalized scores) or `rankedFusion` | None | RRF, k = 60 |
+| Fusion | `rrf` retriever, `rank_constant` default 60 | `rrf` over prefetch lists, `k` settable | `relativeScoreFusion` (default from 1.24, normalized scores) or `rankedFusion` | None | Weighted RRF, k = 10 |
+| List weights | `weight` per child retriever, default 1.0 | `rrf.weights`, one per prefetch (from 1.17), default equal | `alpha` between keyword and vector | Not applicable | Vector 1, keyword 0.4 (measured) |
 | Candidates per list | `rank_window_size` | Prefetch `limit` (100 in the tuning example) | Not compared | Not applicable | `candidateK`, default 100 |
+
+Elasticsearch and Qdrant use the same weighted formula: each list adds `weight / (k + rank)`. Qdrant's tuning guide says that no fusion setting is best in general, and that weights are tuned last, on an evaluation set.
 
 FTS5 `bm25()` (from `fts5_aux.c`): `idf = ln((N - n + 0.5) / (n + 0.5))`, set to 1e-6 when it is 0 or less; `k1 = 1.2`, `b = 0.75`; the function returns the score negated. Lucene uses `ln(1 + (N - n + 0.5) / (n + 0.5))`, which is never negative. So in FTS5 a term that is in more than half of the records adds almost nothing.
 
@@ -34,13 +37,14 @@ FTS5 `bm25()` (from `fts5_aux.c`): `idf = ln((N - n + 0.5) / (n + 0.5))`, set to
 - Query: free text is split into terms as `unicode61` splits it (Unicode categories `L*`, `N*`, `Co`). Each term is quoted, and the terms are joined with `OR`. So FTS5 operators and punctuation in user text are literal, and no user text is a syntax error.
 - Score: FTS5 `bm25()` negated, so that higher is better.
 - `DurableCollection.searchKeyword(query, k, filter)` reads matches in rank order and applies the filter until it has `k` results.
-- The keyword index is in SQLite, which only the writer uses, so keyword search takes the writer lock. A compaction that builds a graph therefore delays keyword search.
+- Keyword search runs on a bounded pool of read-only SQLite connections (`KeywordReader`, `PRAGMA query_only = ON`; one connection per processor, at most 8). SQLite in WAL mode lets these readers run in parallel with each other and with the one writer, and each search sees the last committed records-table state. Keyword search does not take the writer lock, so writes, flushes, and graph builds do not delay it. Chroma uses one read connection per thread (`PerThreadPool` in `chromadb/db/impl/sqlite_pool.py`, read on 2026-12-07); with virtual threads that would not be bounded, so this project uses a fixed pool. `close()` waits for the searches that are running.
 
 ### Hybrid fusion
 
-- Reciprocal Rank Fusion (RRF). For each record, the fused score is the sum over the ranked lists that contain it of `1 / (k + rank)`, where rank starts at 1. Default `k = 60`.
+- Weighted Reciprocal Rank Fusion (RRF). For each record, the fused score is the sum over the ranked lists that contain it of `weight / (k + rank)`, where rank starts at 1. A list with weight 0 is left out.
+- Defaults (`FusionOptions.DEFAULT`): `k = 10`, vector weight 1, keyword weight 0.4, `candidateK = 100`. The BEIR measurements below set them. Every value can be set for each query.
 - Fusion uses ranks only. BM25 scores and vector scores do not need the same scale.
-- Each list gives its top `candidateK` results (default 100), with the same filter. The final list returns the top `k`.
+- Each list gives its top `candidateK` results, with the same filter. The final list returns the top `k`.
 - Ties are broken by the best rank in any list, then by record ID.
 - The vector and keyword searches run one after the other, not on one snapshot. A write between them can be in one list only.
 
@@ -50,24 +54,43 @@ FTS5 `bm25()` (from `fts5_aux.c`): `idf = ln((N - n + 0.5) / (n + 0.5))`, set to
 
 ## Evaluation
 
-- Datasets with relevance judgments: BEIR SciFact, NFCorpus, and FiQA.
-- One fixed embedding model. Embeddings are computed offline.
-- Report nDCG@10 and recall@100 for each dataset and mode.
-- Sweep RRF `k` and `candidateK`.
-- A small hand-built set (keyword-heavy, meaning-heavy, and mixed queries) is a smoke test only.
-- The results decide. The plan does not assume that hybrid wins on every dataset.
+- Datasets with relevance judgments: BEIR SciFact, NFCorpus, and FiQA (test split).
+- Embedding model: BAAI/bge-base-en-v1.5 (768 dimensions), computed offline with fastembed (`scripts/eval/embed_beir.py`). Queries get the model's retrieval instruction; documents ("title text") do not.
+- Vector search is exact (graphs off), so the numbers measure the query modes, not HNSW recall.
+- Report: `benchmarks/reports/hybrid-beir.md` (`HybridReport`). nDCG@10 and recall@100 for each dataset and mode; a sweep of RRF `k` (10, 30, 60, 100) and `candidateK` (100, 200, 400) with equal weights; a sweep of the keyword weight (0.2 to 0.8) at `k` 10 and 60.
+- A hand-built smoke set (`benchmarks/hybrid-smoke`: 30 documents, 24 queries, 8 each keyword-heavy, meaning-heavy, and mixed) gets one row for each query type. It is a smoke test only.
+
+### Results (nDCG@10)
+
+| Dataset | Queries | Vector | Keyword | RRF k = 60, equal weights | Best equal-weight RRF | Default: k = 10, keyword weight 0.4 |
+|---|---|---|---|---|---|---|
+| SciFact | 300 | 0.743 | 0.668 | 0.719 | 0.734 (k = 10, 400) | **0.757** |
+| NFCorpus | 323 | 0.374 | 0.307 | 0.368 | 0.372 (k = 10, 400) | **0.379** |
+| FiQA | 648 | 0.407 | 0.234 | 0.354 | 0.378 (k = 10, 400) | **0.408** |
+
+- The single modes agree with the published BEIR numbers for BM25 and BGE-base (for example, BM25 on FiQA: 0.234 here, 0.236 published).
+- Equal-weight RRF is worse than vector search alone on all three datasets. A smaller `k` helps; more candidates change nDCG@10 by at most 0.003.
+- With weights, RRF is better than vector search alone on all three datasets, by 0.001 to 0.014. The gain is small.
+- Keyword weight 0.4 was the best on SciFact and FiQA, and within 0.0003 of the best (0.6) on NFCorpus. The weights were measured on the test queries, so the numbers are optimistic. A choice made on any two datasets is 0.4, so the choice does not depend on one dataset.
+- Recall@100: against vector search alone, the default changes it by −0.0001 (FiQA) to +0.008 (NFCorpus).
+- Smoke set, default fusion: keyword-heavy 0.954 (vector 0.954, keyword 1.000), meaning-heavy 1.000 (keyword 0.457), mixed 0.981 (vector 1.000). In the one keyword query that fails, "Tuyen", two documents name Lake Tuyen and only one is judged relevant; both vector and hybrid search rank the other one first.
+- Latency at depth 400 (warm, one thread): keyword search on FiQA (57,638 documents) has a p50 of 51.8 ms, and exact vector search 19.1 ms. FTS5 scores every match of the `OR` query before it sorts.
 
 ## Consequences
 
 - One index gives one set of corpus statistics (IDF). Keyword scores from all records can be compared.
 - Text and metadata commit together. A crash test covers this: after a crash between the WAL force and the records-table write, the replay restores both, and keyword search finds the text.
 - Records without text never match in keyword mode.
-- Tests: BM25 scores equal a hand-computed reference (FTS5 formula, 5 records); the index follows upserts, text changes, deletes, older versions, and the flush purge (FTS5 integrity check, and the indexed rows equal the records with text); a version-1 database is indexed when it opens; user text with FTS5 syntax is not an error; RRF scores equal a hand-computed example.
+- With a strong embedding model, hybrid search adds little to general relevance. Its use is queries with exact terms, such as codes and names. The best keyword weight depends on the embedding model, so applications with another model must measure it again.
+- Keyword search with many common query terms is slow on larger collections (51.8 ms on FiQA at depth 400). A typical FiQA query matches 56,891 of 57,638 documents, and FTS5 scores every match before it sorts; merging the FTS5 segments (`optimize`) does not change this (77.8 against 78.7 ms).
+- Tests: BM25 scores equal a hand-computed reference (FTS5 formula, 5 records); the index follows upserts, text changes, deletes, older versions, and the flush purge (FTS5 integrity check, and the indexed rows equal the records with text); a version-1 database is indexed when it opens; user text with FTS5 syntax is not an error; RRF scores equal hand-computed examples, with and without weights; a keyword weight of 0 gives the vector order.
 
 ## Alternatives considered
 
 - **External-content FTS5 table over `records.text`.** No second copy of the text either, but a delete must repeat the exact old text, and the FTS5 integrity check expects every records row (also rows without text) in the index. Indexing rows without text would add them to `N`. Rejected.
 - **A separate in-memory BM25 scorer for the memtable.** Its IDF differs from FTS5, so keyword mode cannot merge its scores with FTS5 scores. Rejected.
+- **Keyword search on the writer's connection, under the writer lock.** Simple, but the HTTP load test measured that keyword and hybrid search then do not scale: 8 clients reached 7.0 QPS, against 8.5 QPS with 1 client. Rejected.
 - **A separate Lucene index.** Strong text search, but a second durable store and a second commit protocol. Rejected for this version.
 - **Pass the user's query to FTS5 as it is.** Users get the FTS5 query syntax, but ordinary text such as `C++ (beta)` is a syntax error. Rejected.
-- **A weighted sum of normalized scores (Weaviate `relativeScoreFusion`).** Needs score normalization for each query. Possible later, if the BEIR measurements show a gain.
+- **Equal-weight RRF with `k = 60` (the Elasticsearch default).** Worse than vector search alone on all three BEIR datasets (above). Rejected as the default; it can be set for each query.
+- **A weighted sum of normalized scores (Weaviate `relativeScoreFusion`).** Needs score normalization for each query. Not measured; weighted RRF already beats vector search alone on all three datasets.

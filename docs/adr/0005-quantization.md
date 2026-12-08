@@ -31,7 +31,7 @@ Why per dimension: one range for all dimensions wastes the 256 levels when dimen
    - For each segment, the query is prepared once: weights `w_j = q_j * step_j` and the constant `c = sum(q_j * lo_j)`. The dot product with a decoded row is then `c + sum(w_j * code_j)`. L2 uses the stored decoded norm. No decode buffer is filled, and no float32 copy of a segment is built.
    - The scan keeps the best `k * oversample` rows. These rows are rescored with their float32 vectors, and the best `k` are the result. `oversample = 0` turns rerank off.
    - The memtable is float32 and is always scored exactly.
-4. **Scope:** a per-collection setting, `Storage.FLOAT32` or `Storage.INT8`. It is stored in `collection.db` when the collection is created. An open with another value is refused, because a change needs a rebuild.
+4. **Scope:** a per-collection setting, `VectorStorage.FLOAT32` or `VectorStorage.INT8`. It is stored in `collection.db` when the collection is created. An open with another value is refused, because a change needs a rebuild.
 5. **Normalization:** for cosine collections, vectors are normalized before quantization.
 6. **Memtable:** keeps float32 vectors. Quantization occurs at flush, and again at compaction (the merged rows get new ranges).
 7. **Default oversample: 4.** On SIFT and GloVe (200,000 rows each), oversample 2 already meets the recall target (recall@10 1.000 and 0.998). Oversample 4 adds margin (0.9999 and 0.999) at no measurable latency cost (`benchmarks/reports/int8-quantization.md`).

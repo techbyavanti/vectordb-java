@@ -1,0 +1,30 @@
+{"_id": "d01", "title": "Error E-4021: disk quota exceeded", "text": "The upload stops with E-4021 when the account storage limit is reached. Delete old files or ask an administrator for more space."}
+{"_id": "d02", "title": "Error E-4012: gateway timeout", "text": "E-4012 appears when the proxy waits too long for the backend service. Retry the request or check the service health page."}
+{"_id": "d03", "title": "Error E-4102: certificate expired", "text": "The client refuses the connection with E-4102 because the server certificate is past its expiry date. Renew the certificate."}
+{"_id": "d04", "title": "Resetting a forgotten password", "text": "Open the sign-in page, choose 'Forgot password', and follow the link sent to your registered email address to choose a new one."}
+{"_id": "d05", "title": "Two-factor authentication setup", "text": "Install an authenticator app, scan the QR code on the security page, and enter the six-digit code to turn on two-factor sign-in."}
+{"_id": "d06", "title": "Model XR-220 battery replacement", "text": "The XR-220 handheld scanner uses a 3.7 V lithium pack. Remove the four screws on the back cover before you lift the pack out."}
+{"_id": "d07", "title": "Model XR-202 charging dock", "text": "The XR-202 dock charges two scanners at once. A green light means the device is fully charged."}
+{"_id": "d08", "title": "Model XR-220 firmware update", "text": "Connect the XR-220 to a computer over USB and run the updater. Do not unplug the scanner while the update runs."}
+{"_id": "d09", "title": "Laptop will not turn on", "text": "If the computer shows no lights and no fan noise when you press the power button, hold the button for 30 seconds, connect the charger, and try again."}
+{"_id": "d10", "title": "Screen flickers after sleep", "text": "A display that flashes or goes dark after the laptop wakes is often fixed by updating the graphics driver."}
+{"_id": "d11", "title": "Printer shows paper jam", "text": "Open the front tray, remove any torn paper, and close the tray firmly. The printer resumes the job."}
+{"_id": "d12", "title": "Wi-Fi drops every few minutes", "text": "Unstable wireless connections are often caused by power saving on the network adapter. Turn off power saving in the adapter settings."}
+{"_id": "d13", "title": "Refund policy", "text": "Purchases can be returned within 30 days for a full refund if the product is unused and in its original packaging."}
+{"_id": "d14", "title": "Shipping times", "text": "Standard delivery takes 3 to 5 business days. Express delivery arrives the next business day if ordered before 2 pm."}
+{"_id": "d15", "title": "Order cancellation", "text": "An order can be cancelled from the account page until it leaves the warehouse. After that, use the return process."}
+{"_id": "d16", "title": "Dr. Ingrid Vasquez-Holm, lead hydrologist", "text": "Ingrid Vasquez-Holm studies groundwater recharge in arid basins and leads the field station at Lake Tuyen."}
+{"_id": "d17", "title": "Groundwater recharge in deserts", "text": "Rain that soaks into dry riverbeds after rare storms refills underground aquifers slowly, over decades."}
+{"_id": "d18", "title": "Lake Tuyen field station", "text": "The station records lake level, water temperature, and rainfall every hour and publishes the data each month."}
+{"_id": "d19", "title": "Project Kestrel-9 timeline", "text": "Kestrel-9 is the internal name of the data migration. Phase one ends in March; the cut-over to the new cluster is in June."}
+{"_id": "d20", "title": "Moving data to a new cluster", "text": "To migrate tables, copy a snapshot, replay the change log, and switch clients to the new endpoint after a final check."}
+{"_id": "d21", "title": "Office plants care", "text": "Water the ferns twice a week and keep cacti in direct sunlight. Remove yellow leaves to keep plants healthy."}
+{"_id": "d22", "title": "Keeping houseplants alive while travelling", "text": "Before a long trip, move pots away from windows and place them on a tray of wet pebbles so the soil stays damp."}
+{"_id": "d23", "title": "Expense report deadline", "text": "Submit receipts for travel costs by the fifth working day of the following month through the finance portal."}
+{"_id": "d24", "title": "Booking a meeting room", "text": "Use the calendar to reserve a room. Rooms with video equipment are marked with a camera icon."}
+{"_id": "d25", "title": "Parental leave", "text": "Employees can take up to 16 weeks of paid leave after the birth or adoption of a child."}
+{"_id": "d26", "title": "Remote work equipment allowance", "text": "Staff who work from home can claim up to 300 euros once for a chair, desk, or monitor."}
+{"_id": "d27", "title": "Fire alarm procedure", "text": "When the alarm sounds, leave by the nearest stairway, do not use the lifts, and gather at the car park assembly point."}
+{"_id": "d28", "title": "API rate limit header X-RateLimit-Remaining", "text": "Each response includes X-RateLimit-Remaining with the number of calls left in the current one-minute window."}
+{"_id": "d29", "title": "Handling HTTP 429 responses", "text": "When the server says too many requests, wait for the time in Retry-After before you send the next call."}
+{"_id": "d30", "title": "Bakery sourdough starter", "text": "Feed the starter with equal weights of flour and water every day and keep it at room temperature."}

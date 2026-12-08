@@ -19,6 +19,8 @@ import java.util.Set;
  *   <li>Run order is score descending, then document ID descending ({@link Run#TREC_ORDER}).
  *   <li>Means are taken over queries present in both the run and the judgments.
  * </ul>
+ *
+ * <p>Stateless and thread-safe.
  */
 public final class Metrics {
 

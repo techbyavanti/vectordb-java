@@ -45,6 +45,7 @@ final class VectorMath {
       int startRow,
       int count,
       float[] out) {
+    boolean distance = metric.isDistance();
     for (int i = 0; i < count; i++) {
       int row = startRow + i;
       int base = row * dim;
@@ -52,7 +53,7 @@ final class VectorMath {
       for (int j = 0; j < dim; j++) {
         d += query[j] * matrix[base + j];
       }
-      out[i] = metric == Metric.L2 ? -(sqNorms[row] - 2f * d + queryNormSq) : d;
+      out[i] = distance ? -(sqNorms[row] - 2f * d + queryNormSq) : d;
     }
   }
 }

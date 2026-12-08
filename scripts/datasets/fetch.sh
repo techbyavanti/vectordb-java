@@ -2,6 +2,7 @@
 # Downloads benchmark datasets into data/ (git-ignored) and converts them.
 # Usage: scripts/datasets/fetch.sh [sift-128-euclidean] [glove-100-angular] [scifact] ...
 # Default: sift-128-euclidean glove-100-angular scifact. Needs .venv (scripts/setup-python.sh).
+# hybrid-smoke copies the hand-built hybrid query set from benchmarks/hybrid-smoke (ADR-0006).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p data/raw
@@ -26,11 +27,19 @@ fetch_beir() {
   unzip -q -o "data/raw/$name.zip" -d data/beir
 }
 
+copy_smoke() {
+  mkdir -p data/beir
+  rm -rf data/beir/hybrid-smoke
+  cp -R benchmarks/hybrid-smoke data/beir/hybrid-smoke
+  echo "copied beir/hybrid-smoke"
+}
+
 sets=("$@")
 [ ${#sets[@]} -gt 0 ] || sets=(sift-128-euclidean glove-100-angular scifact)
 for s in "${sets[@]}"; do
   case "$s" in
     scifact|nfcorpus|fiqa) fetch_beir "$s" ;;
+    hybrid-smoke) copy_smoke ;;
     *) fetch_ann "$s" ;;
   esac
 done

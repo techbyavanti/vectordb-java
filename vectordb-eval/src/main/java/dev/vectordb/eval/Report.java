@@ -18,6 +18,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * A benchmark or evaluation report written as JSON (for tools) and Markdown (for people) under
  * {@code benchmarks/reports/}. Every report records its environment.
+ *
+ * <p>Not thread-safe: one thread builds and writes a report.
  */
 public final class Report {
 

@@ -1,10 +1,11 @@
 package dev.vectordb.bench;
 
+import dev.vectordb.CollectionOptions;
 import dev.vectordb.DurableCollection;
-import dev.vectordb.DurableCollection.Options;
-import dev.vectordb.DurableCollection.Storage;
 import dev.vectordb.Hit;
+import dev.vectordb.HnswOptions;
 import dev.vectordb.Metric;
+import dev.vectordb.VectorStorage;
 import dev.vectordb.eval.AnnDataset;
 import dev.vectordb.eval.FloatMatrix;
 import dev.vectordb.eval.Metrics;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -27,6 +29,8 @@ import java.util.Map;
  *     dev.vectordb.bench.QuantizationReport --datasets sift-128-euclidean,glove-100-angular \
  *     --limit 200000 --queries 1000
  * </pre>
+ *
+ * <p>A command-line program; it runs on one thread.
  */
 public final class QuantizationReport {
 
@@ -52,7 +56,7 @@ public final class QuantizationReport {
             .param("warmup queries", warmup)
             .param("threads", 1)
             .param("row limit", limit)
-            .param("memtable limit", Options.defaults().memtableLimit())
+            .param("memtable limit", CollectionOptions.defaults().memtableLimit())
             .note(
                 "Each dataset is written to a DurableCollection (flushes and compactions included),"
                     + " then reopened; every segment is memory-mapped. The page cache is warm.")
@@ -69,18 +73,18 @@ public final class QuantizationReport {
       AnnDataset d = BenchData.load(data, name, limit, queries);
       System.err.println("dataset " + name + ": brute-force ground truth");
       int[][] truth = BenchData.bruteForce(d, k);
-      for (Storage storage : Storage.values()) {
-        Path dir = work.resolve(name + "-" + storage.name().toLowerCase(java.util.Locale.ROOT));
+      for (VectorStorage storage : VectorStorage.values()) {
+        Path dir = work.resolve(name + "-" + storage.name().toLowerCase(Locale.ROOT));
         BenchCli.deleteTree(dir);
         // Exact search: this report measures scans, not the HNSW index.
-        Options build =
-            Options.defaults()
-                .withStorage(storage, Options.DEFAULT_OVERSAMPLE)
-                .withHnsw(DurableCollection.Hnsw.OFF);
+        CollectionOptions build =
+            CollectionOptions.defaults()
+                .withStorage(storage, CollectionOptions.DEFAULT_OVERSAMPLE)
+                .withHnsw(HnswOptions.OFF);
         double buildS = BenchData.writeDurable(d, dir, build);
-        int[] factors = storage == Storage.INT8 ? OVERSAMPLE : new int[] {0};
+        int[] factors = storage == VectorStorage.INT8 ? OVERSAMPLE : new int[] {0};
         for (int f : factors) {
-          Options o = build.withStorage(storage, f);
+          CollectionOptions o = build.withStorage(storage, f);
           report.row(measure(d, truth, dir, o, k, warmup, buildS));
         }
         BenchCli.deleteTree(dir);
@@ -91,7 +95,7 @@ public final class QuantizationReport {
   }
 
   static Map<String, Object> measure(
-      AnnDataset d, int[][] truth, Path dir, Options o, int k, int warmup, double buildS)
+      AnnDataset d, int[][] truth, Path dir, CollectionOptions o, int k, int warmup, double buildS)
       throws IOException {
     FloatMatrix qs = d.queries();
     int nq = qs.rows();
@@ -132,8 +136,8 @@ public final class QuantizationReport {
     row.put("rows", d.base().rows());
     row.put("dim", d.base().dim());
     row.put("storage", o.storage().name());
-    row.put("oversample", o.storage() == Storage.INT8 ? o.oversample() : "-");
-    row.put("scan MB", (o.storage() == Storage.INT8 ? vectorBytes : 4 * vectorBytes) / 1e6);
+    row.put("oversample", o.storage() == VectorStorage.INT8 ? o.oversample() : "-");
+    row.put("scan MB", (o.storage() == VectorStorage.INT8 ? vectorBytes : 4 * vectorBytes) / 1e6);
     row.put("disk MB", scanBytes / 1e6);
     row.put("recall@" + k, recall / nq);
     row.put("recall@" + k + " (ties)", tieRecall / nq);

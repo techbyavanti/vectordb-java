@@ -1,10 +1,12 @@
 package dev.vectordb.bench;
 
+import dev.vectordb.storage.MetadataCodec;
 import dev.vectordb.storage.Segment;
 import dev.vectordb.storage.SegmentWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -28,6 +30,8 @@ import org.openjdk.jmh.annotations.Warmup;
  * <pre>
  * java -jar vectordb-bench/target/benchmarks.jar SegmentScanBench
  * </pre>
+ *
+ * <p>JMH state with {@code Scope.Benchmark}: set up once, then only read by the benchmark threads.
  */
 @BenchmarkMode(Mode.AverageTime)
 @OutputTimeUnit(TimeUnit.MILLISECONDS)
@@ -68,7 +72,7 @@ public class SegmentScanBench {
     String[] ids = new String[rows];
     long[] seqs = new long[rows];
     byte[][] meta = new byte[rows][];
-    byte[] empty = dev.vectordb.storage.MetadataCodec.encode(java.util.Map.of());
+    byte[] empty = MetadataCodec.encode(Map.of());
     for (int r = 0; r < rows; r++) {
       ids[r] = Integer.toString(r);
       seqs[r] = r + 1L;

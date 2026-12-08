@@ -13,6 +13,8 @@ import java.util.Map;
 /**
  * A BEIR dataset directory: {@code corpus.jsonl}, {@code queries.jsonl}, and {@code
  * qrels/<split>.tsv}. Only queries that have judgments in the split are kept.
+ *
+ * <p>Thread-safe when no thread changes the maps it holds.
  */
 public record BeirDataset(
     String name, Map<String, Doc> corpus, Map<String, String> queries, Qrels qrels) {

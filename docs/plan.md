@@ -39,17 +39,22 @@ Done:
   - JMH: a mapped segment scans at the same speed as a heap array (3.01 vs 3.07 ms, 100,000 x 128). Report: `benchmarks/reports/segment-scan.md`.
   - SQLite commit points use `F_FULLFSYNC` on macOS (`fullfsync=ON`); records-table batches do not sync, because the WAL replays them.
   - 109 core tests pass, including a check of every truncation point and every changed byte of the log and segment files.
+- Phase 2 search (ADR-0004, ADR-0006):
+  - HNSW graph per segment of at least 20,000 rows, stored in the segment file. SIFT-1M: recall@10 0.961 at 18.5 times faster than exact. Reports: `benchmarks/reports/hnsw.md`, `hnsw-768.md`.
+  - Filtered search with the AUTO strategy (exact scan or in-graph filter, from a sampled selectivity). Report: `benchmarks/reports/filtered-search.md`.
+  - Keyword search (one FTS5 index, BM25) and hybrid search (weighted RRF, k = 10, keyword weight 0.4). Report: `benchmarks/reports/hybrid-beir.md`.
+  - 135 core tests pass.
 
 Not done (open gaps):
 
 | # | Gap | Closed in |
 |---|---|---|
-| G1 | No approximate index. Search scans every record. | Phase 2 |
+| G1 | No approximate index. Search scans every record. | Closed in Phase 2: an HNSW graph in each large segment, filtered search, and hybrid search |
 | G2 | Per-query copy of candidate vectors | Closed. The current core scores blocks in place. Keep it closed for mmap segments (Phase 1). |
 | G3 | Deleted rows stay in memory until a rewrite | Closed in Phase 1: deleted-rows files, and compaction drops deleted rows |
 | G4 | A checkpoint rewrites every live vector | Closed in Phase 1: a flush writes only the memtable to a new segment |
 | G5 | All vectors must fit in memory. A Java array holds at most about 2^31 elements. | Closed in Phase 1: segments are memory-mapped (`MemorySegment`, no 2 GiB limit) and read from disk when not cached; int8 cuts cold-read time by 2.7 to 2.8 times |
-| G6 | No network API | Phase 3 |
+| G6 | No network API | Closed in Phase 3: `vectordb-server`, HTTP API with authentication (ADR-0009) |
 | G7 | No persistence yet (write-ahead log, segments, manifest) | Closed in Phase 1: `DurableCollection` |
 | G8 | No concurrency model. `VectorCollection` is not thread-safe. | Closed in Phase 1: `DurableCollection` is thread-safe; searches run during writes, flushes, and compactions |
 | G9 | No relevance evaluation data. Benchmarks use random vectors and no judged queries. | Closed in Phase 0: SIFT, GloVe, and BEIR SciFact are loaded and measured. |
@@ -58,7 +63,7 @@ Not done (open gaps):
 ## 3. Scope
 
 - In scope: int8 quantization with float32 rerank (Phase 1), BM25 hybrid search (Phase 2), Spring Boot API (Phase 3).
-- Backlog: learned embedding models, product quantization, example applications, weighted RRF, HNSW graph merge on compaction, concurrent graph build or a build outside the writer lock (measured: 543 s to write SIFT-1M), graphs for small segments or fewer small segments (measured: about 2.6 ms latency floor on SIFT-1M), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), a metadata index for filters, a second SQLite connection so that keyword search does not wait for the writer, int8 dot products without dequantizing, Vector API (when final).
+- Backlog: learned embedding models, product quantization, example applications, faster keyword search for long `OR` queries (measured: 51.8 ms p50 at depth 400 on FiQA, 57,638 documents), HNSW graph merge on compaction, concurrent graph build or a build outside the writer lock (measured: 256 s to write SIFT-1M, 414 s for GloVe-100), graphs for small segments or fewer small segments (measured: about 1.3 ms latency floor on SIFT-1M), a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), a metadata index for filters, int8 dot products without dequantizing, Vector API (when final).
 - Dependencies: the core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver (`org.xerial:sqlite-jdbc`, from Phase 1). JSpecify annotations are compile-time only. Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 3 adds Spring Boot.
 
 ## 4. Phases
@@ -116,17 +121,17 @@ Acceptance:
 
 ### Phase 2: Approximate search and hybrid search (closes G1)
 
-Status: in progress. Item 1 (HNSW): done (ADR-0004: hnswlib, Lucene, and JVector compared); graphs are stored in segment files and used by unfiltered search. SIFT-1M acceptance met (`benchmarks/reports/hnsw.md`, exact search in the same run): recall@10 0.961 at 17.4 times faster than exact (`efSearch` 40), 0.985 at 14.6 times (80), 0.996 at 11.0 times (160). The 40,000 rows of small segments without graphs set a latency floor of about 2.6 ms, and graph builds make writing 1M rows take 543 s; both are in the backlog. Items 3 (BM25 keyword search: FTS5 contentless-delete table kept in step by triggers, schema version 2), 4 (RRF), and 5 (query modes `search`, `searchKeyword`, `searchHybrid`) are built and tested (ADR-0006); BM25 matches a hand-computed reference, and text and metadata commit together (crash test). Item 2 (filtered search): done (ADR-0004 decision 6: Lucene, Qdrant, and Weaviate compared). Selectivity from a seeded random sample of 256 rows per segment; AUTO scans exactly below 3% and filters in the graph above it. On SIFT-1M (`benchmarks/reports/filtered-search.md`), AUTO takes 72.6 ms at 1% (exact), 22.7 ms at 10%, 9.3 ms at 50%, and 7.2 ms at 90%, against about 70 ms for exact at every selectivity, with recall@10 of at least 0.993. Next: item 6 benchmarks (BEIR hybrid with BGE embeddings; GloVe and a 768-d set for ANN).
+Status: done (2026-12-07). All work items and acceptance checks pass. Item 1 (HNSW, ADR-0004: hnswlib, Lucene, and JVector compared): graphs in segment files. SIFT-1M (`benchmarks/reports/hnsw.md`, exact search in the same run): recall@10 0.961 at 18.5 times faster than exact (`efSearch` 40), 0.985 at 15.7 times (80), 0.996 at 12.4 times (160). GloVe-100 is harder: 0.885 at `efSearch` 80, 0.962 at 320 (5.5 times). FiQA-768 (BGE embeddings, graphs from 5,000 rows, `hnsw-768.md`): 0.977 at 13.0 times (40), 0.991 at 8.0 times (80). Item 2 (filtered search, ADR-0004 decision 6): AUTO scans exactly below 3% sampled selectivity and filters in the graph above it; on SIFT-1M it takes 72.6 ms at 1%, 22.7 ms at 10%, and 7.2 ms at 90%, against about 70 ms for exact, with recall@10 of at least 0.993 (`filtered-search.md`). Items 3 to 5 (ADR-0006): one FTS5 index kept in step by triggers, BM25 checked against a hand-computed reference, text and metadata commit together (crash test), weighted RRF, three query modes. Item 6, hybrid (`hybrid-beir.md`): equal-weight RRF with k = 60 is worse than vector search alone on SciFact, NFCorpus, and FiQA; the measured default (k = 10, keyword weight 0.4) is better than vector alone on all three by 0.001 to 0.014 nDCG@10. Costs found: rows without graphs set a latency floor (about 1.3 ms on SIFT-1M), graph builds stall writes (256 s to write SIFT-1M), and keyword search is slow for long queries on FiQA (51.8 ms at depth 400). All are in the backlog.
 
 Work items:
 1. **HNSW graph** per segment (ADR-0004). Parameters: `M`, `efConstruction`, `efSearch`. Built at compaction. Segments below the size threshold (default: 20,000 rows) are searched exactly (P8).
 2. **Filtered search** (P7). Three strategies, chosen per segment by filter cardinality: exact search over the filtered rows, in-graph filtering, and post-filtering with oversampling. Thresholds are set by measurement and recorded in ADR-0004.
 3. **BM25 keyword search** (P6). One FTS5 index over all records, including memtable records, keyed by record ID. Score from FTS5 `bm25()`, negated so that higher is better. Deletes remove FTS rows in the same transaction as the records-table change.
-4. **Reciprocal Rank Fusion (RRF)** with k = 60 for hybrid results. Each list contributes its top `candidateK` (default 100).
+4. **Weighted Reciprocal Rank Fusion (RRF)** for hybrid results. Defaults from the BEIR measurement: k = 10, vector weight 1, keyword weight 0.4. Each list contributes its top `candidateK` (default 100).
 5. **Query modes:** `vector`, `keyword`, and `hybrid`.
 6. **Benchmarks** (P9, P11).
    - ANN: SIFT (128, L2), GloVe-100 (angular), and one 768-d text-embedding set. Recall-vs-QPS curves, build time, and memory.
-   - Hybrid: BEIR SciFact, NFCorpus, and FiQA with one fixed embedding model (precomputed offline). nDCG@10 and recall@100 per mode. Sweep RRF `k` and `candidateK`. The hand-built three-type query set stays as a smoke test.
+   - Hybrid: BEIR SciFact, NFCorpus, and FiQA with one fixed embedding model (BAAI/bge-base-en-v1.5, precomputed offline). nDCG@10 and recall@100 per mode. Sweep RRF `k`, `candidateK`, and the keyword weight. The hand-built three-type query set (`benchmarks/hybrid-smoke`) is a smoke test.
 
 Acceptance:
 - Recall@10 (tie-aware, ann-benchmarks rule) is at least 0.95 at 1M vectors (SIFT), with p50 at least 10 times lower than exact search measured in the same run. Report the result either way. If missed, decide between tuning and an optional native library, and record it in ADR-0004.
@@ -136,6 +141,8 @@ Acceptance:
 - Hybrid results are reported per dataset and mode. The plan does not assume hybrid wins every dataset.
 
 ### Phase 3: Service, release, and documentation (closes G6)
+
+Status: in progress. Items 1 to 8 done; item 9 (release `v0.3.0`) waits for the owner. The HTTP API is in ADR-0009 (Qdrant, Chroma, and Weaviate compared): Spring Boot 4.2.0, `/v1/collections/...` with create, list, describe, delete, upsert, get, delete records, search (`vector`, `keyword`, `hybrid`, Chroma-style filters), flush, and compact; Problem Details with 16 error codes; API key in `X-API-Key`; limits on body size, batch size, and `k`; OpenAPI at `/v3/api-docs` and `/swagger-ui.html`. Docker: multi-stage image, non-root user, health check, compose file with a data volume; CI builds the image and waits for the health check. Load test on BEIR FiQA (`benchmarks/reports/load-test.md`): vector search 221 QPS at 16 clients, keyword 51 QPS, hybrid 45 QPS; virtual threads gave no gain and stay off. The load test found that keyword search was serialized by the writer lock; it now runs on read-only connections (ADR-0006, lesson L25). "Rebuild index" is not an endpoint: graphs are built at flush and compaction, and the HNSW settings are fixed per service.
 
 Work items:
 1. **Spring Boot application** (`vectordb-server` module) on Java 25 with Spring Web MVC, following the Spring Boot rules in `docs/engineering-standards.md`.
@@ -176,11 +183,12 @@ Acceptance:
 | ADR-0001 | Persistence: WAL, records table, memtable, segments, tombstone generations, manifest, snapshots | Accepted |
 | ADR-0002 | License: MIT | Accepted |
 | ADR-0003 | Metadata store: SQLite through JDBC, records keyed by ID | Accepted |
-| ADR-0004 | Approximate index: HNSW and filtered search | Proposed. Phase 2 measurements set parameters and thresholds. |
+| ADR-0004 | Approximate index: HNSW per segment, filtered search with AUTO strategy | Accepted |
 | ADR-0005 | Quantization: int8 per-dimension scalar with float32 rerank | Accepted |
-| ADR-0006 | Keyword index (one FTS5 index) and hybrid fusion (RRF) | Accepted |
+| ADR-0006 | Keyword index (one FTS5 index) and hybrid fusion (weighted RRF, k = 10, keyword weight 0.4) | Accepted |
 | ADR-0007 | Java 25 (LTS) stack, modules, JDK-only core code with one driver dependency, Spring Boot service | Accepted |
 | ADR-0008 | Code standards and static analysis | Accepted |
+| ADR-0009 | HTTP API of the service: resources, filters, Problem Details, API key, limits, Spring Boot 4.2 | Accepted |
 
 ## 8. Proposals (review of 2026-12-04)
 
@@ -205,7 +213,6 @@ Each proposal keeps its ID after a decision. Accepted proposals are folded into 
 ## 9. Open Items
 
 - Copyright holder name in `LICENSE`. The `LICENSE` file is not added yet.
-- Choose the 768-d embedding dataset and the embedding model for BEIR (move to Phase 2: needed only for the HNSW and hybrid benchmarks).
 - Phase 0 latency numbers come from JDK 26 on the development machine. CI on JDK 25 confirms the build and tests, not latency.
 - Default int8 rerank oversample factor (Phase 1, by measurement).
 
@@ -240,3 +247,7 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-07 | HNSW SIFT-1M result: the Phase 2 recall and latency target is met (0.961 at 17.4 times, 0.985 at 14.6 times, 0.996 at 11.0 times faster than exact in the same run). Default `efSearch` 100. Small segments without graphs (latency floor) and graph build time (write stall) recorded as the next costs. |
 | 2026-12-07 | Recovery bug fixed: an empty WAL file left by an open without writes was kept when unflushed data existed, so the third open in a row failed. Recovery now deletes WAL files with no frames; regression test added (ADR-0001 decision 11, lesson L21). |
 | 2026-12-07 | Filtered search done (item 2): EXACT, IN_GRAPH, and POST_FILTER strategies; AUTO set by the SIFT-1M measurement (exact below 3% sampled selectivity, in-graph above). A fixed-stride selectivity sample aliased with periodic data and was replaced with a seeded random sample (lesson L22). |
+| 2026-12-07 | Hybrid results (item 6): BEIR SciFact, NFCorpus, and FiQA with BAAI/bge-base-en-v1.5 (`benchmarks/reports/hybrid-beir.md`). Equal-weight RRF with k = 60 is worse than vector search alone on all three (nDCG@10 −0.006 to −0.052). Weighted RRF added (Elasticsearch and Qdrant compared); the default is now k = 10 with keyword weight 0.4, better than vector alone on all three (+0.001 to +0.014). Hand-built smoke set added. The 768-d ANN set is the FiQA corpus embeddings (lesson L23). |
+| 2026-12-07 | ANN results (item 6): SIFT-1M, GloVe-100, and FiQA-768 in one run (`hnsw.md`, `hnsw-768.md`). GloVe needs `efSearch` 320 for recall@10 0.96. FiQA-768 has no graphs with the default `minRows` (segments of 10,000 rows), so it was also measured with `minRows` 5,000. Phase 2 done: all acceptance checks pass. |
+| 2026-12-07 | Code-quality pass (open-closed principle, single responsibility). Option types moved out of `DurableCollection` into their own files (`CollectionOptions`, `HnswOptions`, `FusionOptions`, `VectorStorage`, `Durability`, `FilterStrategy`). `Metric` carries its behavior (`prepare`, `isDistance`); no metric checks are left in the core. Each filter strategy is a `GraphFilter` class held by its enum constant; segment search is in `SegmentSearch`, segment writes for flush and compaction in `NewSegment`, schema migrations in `SchemaMigrations` (version = number of migrations). `DurableCollection` went from 1,794 to about 1,090 lines. `Hit` now copies its metadata; every public type states its thread safety. Rules added to `docs/engineering-standards.md` and `CLAUDE.md`. |
+| 2026-12-07 | Phase 3 items 1 to 8: `vectordb-server` (Spring Boot 4.2.0; the parent POM imports its BOM, so JUnit is now Jupiter 6), ADR-0009 (HTTP API), Docker and compose, CI image job, load test. Core additions: `DurableCollection.openExisting`, numeric equality and `atLeast`/`atMost` in `Filters`, and keyword search on a pool of read-only connections (`KeywordReader`), which the load test showed was needed (lessons L24, L25). |

@@ -1,0 +1,40 @@
+# vectordb service settings (ADR-0009). Environment variables override them, for example
+# VECTORDB_DATA_DIR and VECTORDB_SECURITY_API_KEY.
+vectordb:
+  data-dir: ${VECTORDB_DATA_DIR:./data/collections}
+  durability: REQUEST
+  security:
+    api-key: ${VECTORDB_API_KEY:}
+  limits:
+    max-request-bytes: 33554432
+    max-batch: 1000
+    max-k: 1000
+
+server:
+  shutdown: graceful
+
+spring:
+  application:
+    name: vectordb
+  threads:
+    virtual:
+      enabled: false # measured in the load test before it is turned on (standards 4.12)
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  structured:
+    format:
+      console: ecs
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

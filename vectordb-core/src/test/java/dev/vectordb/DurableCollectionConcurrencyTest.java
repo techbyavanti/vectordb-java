@@ -2,9 +2,9 @@ package dev.vectordb;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import dev.vectordb.DurableCollection.Options;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,7 +52,7 @@ class DurableCollectionConcurrencyTest {
    */
   @Test
   void searchesStayCorrectDuringWritesFlushesAndCompactions() throws Exception {
-    Options options = new Options(40, 3);
+    CollectionOptions options = new CollectionOptions(40, 3);
     ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
     AtomicBoolean done = new AtomicBoolean();
     AtomicLong searches = new AtomicLong();
@@ -119,7 +119,8 @@ class DurableCollectionConcurrencyTest {
   /** Plan acceptance: no file is deleted while a snapshot uses it. */
   @Test
   void noSegmentFileIsDeletedWhileASnapshotUsesIt() throws IOException {
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(10, 3))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(10, 3))) {
       for (int s = 0; s < 2; s++) {
         c.upsert(batch(s)); // segments 1 and 2
       }
@@ -141,7 +142,8 @@ class DurableCollectionConcurrencyTest {
   /** A close while a search runs keeps the search's segments mapped until it ends. */
   @Test
   void closeWaitsForPinnedSegmentsAndKeepsTheirFiles() throws IOException {
-    DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(10, 3));
+    DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(10, 3));
     c.upsert(batch(0));
     DurableCollection.Pin pin = c.pinSnapshot();
     c.close();
@@ -159,5 +161,50 @@ class DurableCollectionConcurrencyTest {
       recs.add(new VectorRecord("id-" + id, vectorOf(id), Map.of("v", 0)));
     }
     return recs;
+  }
+
+  /**
+   * Keyword searches run on read-only connections, in parallel with each other and with writes
+   * (ADR-0006). An anchor record that never changes is always the only match for its rare term;
+   * after close, a keyword search fails as any other call does.
+   */
+  @Test
+  void keywordSearchesRunDuringWrites() throws Exception {
+    ConcurrentLinkedQueue<Throwable> errors = new ConcurrentLinkedQueue<>();
+    AtomicBoolean done = new AtomicBoolean();
+    AtomicLong searches = new AtomicLong();
+    DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.COSINE, new CollectionOptions(50, 3));
+    try (c) {
+      c.upsert(List.of(new VectorRecord("anchor", unit0(), Map.of(), "zebra anchor")));
+      List<Thread> readers = new ArrayList<>();
+      for (int t = 0; t < 4; t++) {
+        readers.add(
+            Thread.ofPlatform()
+                .start(() -> {
+                  try {
+                    while (!done.get()) {
+                      List<Hit> hits = c.searchKeyword("zebra", 5, null);
+                      assertEquals(List.of("anchor"), hits.stream().map(Hit::id).toList());
+                      searches.incrementAndGet();
+                    }
+                  } catch (Throwable e) {
+                    errors.add(e);
+                  }
+                }));
+      }
+      for (int i = 0; i < 400; i++) {
+        c.upsert(
+            List.of(new VectorRecord("r" + (i % 120), vectorOf(i % 120), Map.of(), "horse " + i)));
+      }
+      done.set(true);
+      for (Thread r : readers) {
+        r.join();
+      }
+      assertTrue(errors.isEmpty(), () -> "reader failed: " + errors.peek());
+      assertTrue(searches.get() > 0);
+      assertEquals(120, c.searchKeyword("horse", 500, null).size());
+    }
+    assertThrows(IllegalStateException.class, () -> c.searchKeyword("zebra", 5, null));
   }
 }

@@ -1,0 +1,17 @@
+# Starts the vectordb service with a named data volume (ADR-0009).
+# Set VECTORDB_API_KEY in the environment or in a .env file to require an API key.
+services:
+  vectordb:
+    build: .
+    image: vectordb-server:local
+    ports:
+      - "8080:8080"
+    environment:
+      VECTORDB_API_KEY: ${VECTORDB_API_KEY:-}
+    volumes:
+      - vectordb-data:/var/lib/vectordb
+    restart: unless-stopped
+    stop_grace_period: 30s # graceful shutdown flushes every collection
+
+volumes:
+  vectordb-data:

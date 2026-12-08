@@ -18,6 +18,8 @@ import java.util.regex.Pattern;
  * A retrieval run: for each query, scored documents. {@link #ranked(String)} orders them the way
  * {@code trec_eval} does: score descending, then document ID descending (string order) for ties.
  * Ranks in the input file are ignored, as in {@code trec_eval}.
+ *
+ * <p>Immutable and thread-safe.
  */
 public final class Run {
 

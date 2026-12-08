@@ -20,6 +20,8 @@ import java.util.List;
  * <p>Each vector is stored as a little-endian {@code int32} dimension followed by that many
  * little-endian {@code float32} (fvecs) or {@code int32} (ivecs) values. All vectors in a file must
  * have the same dimension.
+ *
+ * <p>Stateless and thread-safe.
  */
 public final class VecsIO {
 

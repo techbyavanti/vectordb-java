@@ -6,6 +6,9 @@ import java.util.Arrays;
  * The graph that {@link HnswBuilder} fills. Each link also keeps its score, so that a full neighbor
  * list can be pruned without new scores for the links it holds. Level 0 uses flat arrays; the few
  * nodes above level 0 have one array each.
+ *
+ * <p>Not thread-safe while {@link HnswBuilder} builds it; read-only, and safe to search from many
+ * threads, after the build.
  */
 public final class OnHeapHnswGraph implements HnswGraph {
 

@@ -22,8 +22,8 @@ class KeywordIndexTest {
     s.apply(seq++, List.of(new WalOperation.Upsert(id, new float[] {1f}, Map.of(), text)));
   }
 
-  private static List<String> ids(List<RecordStore.KeywordHit> hits) {
-    return hits.stream().map(RecordStore.KeywordHit::id).toList();
+  private static List<String> ids(List<KeywordReader.KeywordHit> hits) {
+    return hits.stream().map(KeywordReader.KeywordHit::id).toList();
   }
 
   /** FTS5 bm25(): idf = ln((N - n + 0.5) / (n + 0.5)), at least 1e-6; k1 = 1.2; b = 0.75. */
@@ -42,7 +42,8 @@ class KeywordIndexTest {
    */
   @Test
   void scoresMatchAHandComputedReference() throws IOException {
-    try (RecordStore s = RecordStore.open(dir.resolve("c.db"))) {
+    try (RecordStore s = RecordStore.open(dir.resolve("c.db"));
+        KeywordReader r = KeywordReader.open(dir.resolve("c.db"), 1)) {
       put(s, "a", "apple banana apple"); // 3 tokens
       put(s, "b", "banana cherry"); // 2
       put(s, "c", "cherry date elderberry fig"); // 4
@@ -50,13 +51,13 @@ class KeywordIndexTest {
       put(s, "e", "apple banana"); // 2
       double avgdl = 12 / 5.0;
 
-      List<RecordStore.KeywordHit> apple = s.keyword("apple", 10, m -> true);
+      List<KeywordReader.KeywordHit> apple = r.keyword("apple", 10, m -> true);
       assertEquals(List.of("a", "e"), ids(apple));
       assertEquals(bm25(2, 5, 2, 3, avgdl), apple.get(0).score(), 1e-9);
       assertEquals(bm25(2, 5, 1, 2, avgdl), apple.get(1).score(), 1e-9);
 
       // OR of two terms: a record scores the sum over the terms it contains.
-      List<RecordStore.KeywordHit> two = s.keyword("Banana, cherry!", 10, m -> true);
+      List<KeywordReader.KeywordHit> two = r.keyword("Banana, cherry!", 10, m -> true);
       double b = bm25(3, 5, 1, 2, avgdl) + bm25(2, 5, 1, 2, avgdl);
       double c = bm25(2, 5, 1, 4, avgdl);
       assertEquals(List.of("b", "c", "e", "a"), ids(two));
@@ -69,29 +70,30 @@ class KeywordIndexTest {
 
   @Test
   void indexFollowsUpdatesDeletesAndFlushPurge() throws IOException {
-    try (RecordStore s = RecordStore.open(dir.resolve("c.db"))) {
+    try (RecordStore s = RecordStore.open(dir.resolve("c.db"));
+        KeywordReader r = KeywordReader.open(dir.resolve("c.db"), 1)) {
       put(s, "a", "red apple");
       put(s, "b", "green apple");
       put(s, "c", "café au lait");
-      assertEquals(List.of("c"), ids(s.keyword("CAFE", 10, m -> true)), "case and accents fold");
+      assertEquals(List.of("c"), ids(r.keyword("CAFE", 10, m -> true)), "case and accents fold");
 
       put(s, "a", "yellow banana"); // replaces the text
-      assertEquals(List.of("b"), ids(s.keyword("apple", 10, m -> true)));
-      assertEquals(List.of("a"), ids(s.keyword("banana", 10, m -> true)));
+      assertEquals(List.of("b"), ids(r.keyword("apple", 10, m -> true)));
+      assertEquals(List.of("a"), ids(r.keyword("banana", 10, m -> true)));
 
       put(s, "b", null); // an upsert without text leaves the index
-      assertTrue(s.keyword("apple", 10, m -> true).isEmpty());
+      assertTrue(r.keyword("apple", 10, m -> true).isEmpty());
 
       s.apply(seq++, List.of(new WalOperation.Delete("a")));
-      assertTrue(s.keyword("banana", 10, m -> true).isEmpty(), "a delete leaves the index");
+      assertTrue(r.keyword("banana", 10, m -> true).isEmpty(), "a delete leaves the index");
       s.apply(1, List.of(new WalOperation.Upsert("a", new float[] {1f}, Map.of(), "old")));
-      assertTrue(s.keyword("old", 10, m -> true).isEmpty(), "an older version changes nothing");
+      assertTrue(r.keyword("old", 10, m -> true).isEmpty(), "an older version changes nothing");
       s.checkKeywordIndex();
 
       // A flush commit purges deleted rows; the index stays consistent.
       s.commit(new Manifest.Commit(List.of(), List.of(), List.of(), List.of(), seq));
       s.checkKeywordIndex();
-      assertEquals(List.of("c"), ids(s.keyword("lait", 10, m -> true)));
+      assertEquals(List.of("c"), ids(r.keyword("lait", 10, m -> true)));
     }
   }
 
@@ -111,26 +113,29 @@ class KeywordIndexTest {
       st.execute("DROP TABLE records_fts");
       st.execute("PRAGMA user_version = 1");
     }
-    try (RecordStore s = RecordStore.open(db)) {
+    try (RecordStore s = RecordStore.open(db);
+        KeywordReader r = KeywordReader.open(db, 1)) {
       assertEquals(Integer.toString(RecordStore.SCHEMA_VERSION), s.pragma("user_version"));
-      assertEquals(List.of("a"), ids(s.keyword("text", 10, m -> true)));
+      assertEquals(List.of("a"), ids(r.keyword("text", 10, m -> true)));
       s.checkKeywordIndex();
     }
   }
 
   @Test
   void userTextIsNeverAnFts5SyntaxError() throws IOException {
-    try (RecordStore s = RecordStore.open(dir.resolve("c.db"))) {
+    try (RecordStore s = RecordStore.open(dir.resolve("c.db"));
+        KeywordReader r = KeywordReader.open(dir.resolve("c.db"), 1)) {
       put(s, "a", "C++ and AND NEAR");
-      assertEquals(List.of("a"), ids(s.keyword("C++ AND (\"near* -", 10, m -> true)));
-      assertTrue(s.keyword("  ++ -- ", 10, m -> true).isEmpty(), "no term: no result");
-      assertTrue(s.keyword("", 10, m -> true).isEmpty());
+      assertEquals(List.of("a"), ids(r.keyword("C++ AND (\"near* -", 10, m -> true)));
+      assertTrue(r.keyword("  ++ -- ", 10, m -> true).isEmpty(), "no term: no result");
+      assertTrue(r.keyword("", 10, m -> true).isEmpty());
     }
   }
 
   @Test
   void acceptStopsAfterKAcceptedMatches() throws IOException {
-    try (RecordStore s = RecordStore.open(dir.resolve("c.db"))) {
+    try (RecordStore s = RecordStore.open(dir.resolve("c.db"));
+        KeywordReader r = KeywordReader.open(dir.resolve("c.db"), 1)) {
       for (int i = 0; i < 20; i++) {
         s.apply(
             seq++,
@@ -141,8 +146,8 @@ class KeywordIndexTest {
                     Map.of("even", i % 2 == 0),
                     "word " + "x ".repeat(i))));
       }
-      List<RecordStore.KeywordHit> hits =
-          s.keyword("word", 3, m -> Boolean.TRUE.equals(MetadataCodec.decode(m).get("even")));
+      List<KeywordReader.KeywordHit> hits =
+          r.keyword("word", 3, m -> Boolean.TRUE.equals(MetadataCodec.decode(m).get("even")));
       assertEquals(List.of("id-0", "id-2", "id-4"), ids(hits), "shorter text ranks higher");
     }
   }

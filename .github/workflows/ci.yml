@@ -34,3 +34,18 @@ jobs:
           name: jacoco
           path: "*/target/site/jacoco/"
           if-no-files-found: ignore
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image and start the service (waits for the health check)
+        run: docker compose up -d --build --wait --wait-timeout 180
+      - name: Readiness
+        run: curl -fsS localhost:8080/actuator/health/readiness
+      - name: Logs and stop
+        if: always()
+        run: |
+          docker compose logs --tail 100
+          docker compose down -v

@@ -7,11 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.vectordb.DurableCollection.CrashPoint;
-import dev.vectordb.DurableCollection.Fusion;
-import dev.vectordb.DurableCollection.Options;
 import dev.vectordb.storage.Manifest.SegmentEntry;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -83,7 +82,7 @@ class DurableCollectionTest {
   void matchesBruteForceAcrossMemtableSegmentsAndReopen(Metric metric) throws IOException {
     Random rnd = new Random(11);
     VectorCollection expected = new VectorCollection(DIM, metric);
-    Options small = new Options(300);
+    CollectionOptions small = new CollectionOptions(300);
     try (DurableCollection c = DurableCollection.open(dir, DIM, metric, small)) {
       for (int batch = 0; batch < 40; batch++) {
         List<VectorRecord> recs = new ArrayList<>();
@@ -116,10 +115,10 @@ class DurableCollectionTest {
   void matchesBruteForceOn100kVectors() throws IOException {
     Random rnd = new Random(100_000);
     VectorCollection expected = new VectorCollection(DIM, Metric.L2);
-    Options options =
-        Options.defaults()
-            .withDurability(DurableCollection.Durability.INTERVAL, Options.DEFAULT_SYNC_INTERVAL)
-            .withHnsw(DurableCollection.Hnsw.OFF); // exact search: results must equal brute force
+    CollectionOptions options =
+        CollectionOptions.defaults()
+            .withDurability(Durability.INTERVAL, CollectionOptions.DEFAULT_SYNC_INTERVAL)
+            .withHnsw(HnswOptions.OFF); // exact search: results must equal brute force
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
       for (int start = 0; start < 100_000; start += 1000) {
         List<VectorRecord> recs = new ArrayList<>(1000);
@@ -265,7 +264,8 @@ class DurableCollectionTest {
     for (int i = 0; i < 100; i++) {
       big.add(rec("big-" + i, randomVector(rnd), 0));
     }
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(100, 3))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(100, 3))) {
       c.upsert(big); // flushes one segment of 100 rows
     }
     byte[] bigSegment = Files.readAllBytes(dir.resolve("seg_1.seg"));
@@ -278,7 +278,7 @@ class DurableCollectionTest {
           }
         };
     try (DurableCollection c =
-        DurableCollection.open(dir, DIM, Metric.DOT, new Options(10, 3), count)) {
+        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(10, 3), count)) {
       for (int s = 0; s < 3; s++) {
         List<VectorRecord> small = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
@@ -310,7 +310,8 @@ class DurableCollectionTest {
   void compactionKeepsPendingTombstones() throws IOException {
     VectorCollection expected = new VectorCollection(DIM, Metric.L2);
     Random rnd = new Random(8);
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, new Options(10, 4))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.L2, new CollectionOptions(10, 4))) {
       for (int s = 0; s < 3; s++) {
         List<VectorRecord> recs = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
@@ -320,7 +321,8 @@ class DurableCollectionTest {
         expected.upsert(recs);
       }
     }
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, new Options(10, 3))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.L2, new CollectionOptions(10, 3))) {
       List<VectorRecord> update = List.of(rec("id-0-3", randomVector(rnd), 1));
       c.upsert(update);
       expected.upsert(update);
@@ -332,7 +334,8 @@ class DurableCollectionTest {
       c.flush();
       assertSameResults(expected, c, rnd);
     }
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, new Options(10, 3))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.L2, new CollectionOptions(10, 3))) {
       assertSameResults(expected, c, rnd);
     }
   }
@@ -353,7 +356,7 @@ class DurableCollectionTest {
             throw new IOException("simulated crash at " + p);
           }
         };
-    Options options = new Options(10, 3);
+    CollectionOptions options = new CollectionOptions(10, 3);
     DurableCollection c = DurableCollection.open(dir, DIM, Metric.COSINE, options, crash);
     try {
       for (int s = 0; s < 3; s++) {
@@ -399,7 +402,7 @@ class DurableCollectionTest {
   /** Plan item 13: text is stored with the record and survives flush, reopen, and compaction. */
   @Test
   void textSurvivesFlushReopenAndCompaction() throws IOException {
-    Options options = new Options(10, 2);
+    CollectionOptions options = new CollectionOptions(10, 2);
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, options)) {
       c.upsert(List.of(new VectorRecord("a", unit(0), Map.of(), "a café in Zürich")));
       assertEquals("a café in Zürich", c.get("a").orElseThrow().text(), "in the memtable");
@@ -437,7 +440,7 @@ class DurableCollectionTest {
   void int8WithRerankKeepsRecallOnMixedRanges(Metric metric) throws IOException {
     Random rnd = new Random(21);
     VectorCollection exact = new VectorCollection(DIM, metric);
-    Options int8 = new Options(1000, 8).withStorage(DurableCollection.Storage.INT8, 4);
+    CollectionOptions int8 = new CollectionOptions(1000, 8).withStorage(VectorStorage.INT8, 4);
     try (DurableCollection c = DurableCollection.open(dir, DIM, metric, int8)) {
       for (int b = 0; b < 5; b++) {
         List<VectorRecord> recs = new ArrayList<>();
@@ -450,14 +453,13 @@ class DurableCollectionTest {
     }
     double withRerank = recallAt10(dir, metric, int8, exact, new Random(5));
     double without =
-        recallAt10(
-            dir, metric, int8.withStorage(DurableCollection.Storage.INT8, 0), exact, new Random(5));
+        recallAt10(dir, metric, int8.withStorage(VectorStorage.INT8, 0), exact, new Random(5));
     assertTrue(withRerank >= 0.99, metric + " recall@10 with rerank: " + withRerank);
     assertTrue(without <= withRerank, metric + " recall@10 without rerank: " + without);
   }
 
   private static double recallAt10(
-      Path dir, Metric metric, Options options, VectorCollection exact, Random rnd)
+      Path dir, Metric metric, CollectionOptions options, VectorCollection exact, Random rnd)
       throws IOException {
     double sum = 0;
     int queries = 100;
@@ -476,7 +478,7 @@ class DurableCollectionTest {
   @Test
   void storageCannotChangeAfterCreate() throws IOException {
     DurableCollection.open(dir, DIM, Metric.DOT).close();
-    Options int8 = Options.defaults().withStorage(DurableCollection.Storage.INT8, 4);
+    CollectionOptions int8 = CollectionOptions.defaults().withStorage(VectorStorage.INT8, 4);
     assertThrows(
         IllegalArgumentException.class, () -> DurableCollection.open(dir, DIM, Metric.DOT, int8));
   }
@@ -516,7 +518,7 @@ class DurableCollectionTest {
   void recoversFromACrashAt(CrashPoint point) throws IOException {
     VectorCollection expected = new VectorCollection(DIM, Metric.DOT);
     Random rnd = new Random(3);
-    Options options = new Options(1000);
+    CollectionOptions options = new CollectionOptions(1000);
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, options)) {
       List<VectorRecord> first = new ArrayList<>();
       for (int i = 0; i < 100; i++) {
@@ -582,9 +584,8 @@ class DurableCollectionTest {
    */
   @Test
   void intervalWritesAreReadableAfterADrain() throws Exception {
-    Options hourly =
-        new Options(1000)
-            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    CollectionOptions hourly =
+        new CollectionOptions(1000).withDurability(Durability.INTERVAL, Duration.ofHours(1));
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, hourly)) {
       c.upsert(List.of(rec("a", unit(0), 1)));
       assertTrue(c.search(unit(0), 1, null).isEmpty(), "not visible to search before a drain");
@@ -594,9 +595,8 @@ class DurableCollectionTest {
       assertEquals(1, c.size(), "size drains first");
       assertEquals(List.of("a"), ids(c.search(unit(0), 1, null)));
     }
-    Options fast =
-        new Options(1000)
-            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofMillis(5));
+    CollectionOptions fast =
+        new CollectionOptions(1000).withDurability(Durability.INTERVAL, Duration.ofMillis(5));
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, fast)) {
       c.upsert(List.of(rec("b", unit(1), 1)));
       long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
@@ -606,7 +606,8 @@ class DurableCollectionTest {
       }
       assertEquals(List.of("b"), ids(c.search(unit(1), 1, null)), "the background drain ran");
     }
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(1000))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(1000))) {
       assertEquals(2, c.size(), "close drained the last writes");
     }
   }
@@ -619,9 +620,8 @@ class DurableCollectionTest {
    */
   @Test
   void intervalCrashKeepsTheWritesBeforeTheFirstLostFrame() throws IOException {
-    Options hourly =
-        new Options(1000)
-            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    CollectionOptions hourly =
+        new CollectionOptions(1000).withDurability(Durability.INTERVAL, Duration.ofHours(1));
     Path crashed = dir.resolve("crashed");
     Path live = dir.resolve("live");
     int writes = 20;
@@ -655,7 +655,7 @@ class DurableCollectionTest {
       c.upsert(List.of(rec("after", unit(0), 1)));
     }
     try (DurableCollection c =
-        DurableCollection.open(crashed, DIM, Metric.DOT, new Options(1000))) {
+        DurableCollection.open(crashed, DIM, Metric.DOT, new CollectionOptions(1000))) {
       assertEquals(lostFrame + 1, c.size(), "the truncated WAL replays without an error");
     }
   }
@@ -663,8 +663,8 @@ class DurableCollectionTest {
   /** "Per interval": repeated updates of few IDs drain at the limit, but do not flush. */
   @Test
   void intervalUpdatesOfFewIdsDoNotFlush() throws IOException {
-    Options hourly =
-        new Options(100).withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    CollectionOptions hourly =
+        new CollectionOptions(100).withDurability(Durability.INTERVAL, Duration.ofHours(1));
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, hourly)) {
       for (int i = 0; i < 1000; i++) {
         c.upsert(List.of(rec("id-" + i % 10, unit(i % DIM), 1)));
@@ -677,9 +677,8 @@ class DurableCollectionTest {
   /** "Per interval": get and delete see undrained upserts and deletes. */
   @Test
   void intervalGetAndDeleteSeeUndrainedWrites() throws IOException {
-    Options hourly =
-        new Options(1000)
-            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    CollectionOptions hourly =
+        new CollectionOptions(1000).withDurability(Durability.INTERVAL, Duration.ofHours(1));
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, hourly)) {
       c.upsert(List.of(rec("a", unit(0), 1)));
       assertEquals(1, c.delete(List.of("a")), "an undrained upsert is live");
@@ -695,9 +694,8 @@ class DurableCollectionTest {
    */
   @Test
   void corruptDrainedFrameFailsTheOpen() throws IOException {
-    Options hourly =
-        new Options(1000)
-            .withDurability(DurableCollection.Durability.INTERVAL, Duration.ofHours(1));
+    CollectionOptions hourly =
+        new CollectionOptions(1000).withDurability(Durability.INTERVAL, Duration.ofHours(1));
     Path crashed = dir.resolve("crashed");
     Path live = dir.resolve("live");
     try (DurableCollection c = DurableCollection.open(live, DIM, Metric.DOT, hourly)) {
@@ -728,7 +726,7 @@ class DurableCollectionTest {
   /** k times the oversample factor must not overflow. */
   @Test
   void int8SearchWithAVeryLargeK() throws IOException {
-    Options int8 = new Options(10).withStorage(DurableCollection.Storage.INT8, 4);
+    CollectionOptions int8 = new CollectionOptions(10).withStorage(VectorStorage.INT8, 4);
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, int8)) {
       for (int i = 0; i < 30; i++) {
         c.upsert(List.of(rec("id-" + i, unit(i % DIM), 1)));
@@ -744,7 +742,8 @@ class DurableCollectionTest {
    */
   @Test
   void hnswSegmentsKeepRecallAndHideDeletedRows() throws IOException {
-    Options options = new Options(300, 3).withHnsw(DurableCollection.Hnsw.DEFAULT.withMinRows(800));
+    CollectionOptions options =
+        new CollectionOptions(300, 3).withHnsw(HnswOptions.DEFAULT.withMinRows(800));
     Random rnd = new Random(21);
     VectorCollection expected = new VectorCollection(DIM, Metric.L2);
     float[][] queries = new float[30][];
@@ -804,14 +803,14 @@ class DurableCollectionTest {
     // rows, with high recall (ADR-0004 decision 6).
     java.util.function.Predicate<Map<String, Object>> f =
         m -> Integer.valueOf(1).equals(m.get("group"));
-    for (DurableCollection.FilterStrategy strategy : DurableCollection.FilterStrategy.values()) {
-      Options o = options.withHnsw(options.hnsw().withFilterStrategy(strategy));
+    for (FilterStrategy strategy : FilterStrategy.values()) {
+      CollectionOptions o = options.withHnsw(options.hnsw().withFilterStrategy(strategy));
       try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, o)) {
         int found = 0;
         for (float[] q : queries) {
           List<String> want = ids(expected.search(q, 10, f));
           List<Hit> got = c.search(q, 10, f);
-          if (strategy == DurableCollection.FilterStrategy.EXACT) {
+          if (strategy == FilterStrategy.EXACT) {
             assertEquals(want, ids(got), "EXACT equals brute force");
           }
           for (Hit h : got) {
@@ -837,7 +836,7 @@ class DurableCollectionTest {
    */
   @Test
   void keywordSearchSurvivesFlushCrashAndReopen() throws IOException {
-    Options options = new Options(4);
+    CollectionOptions options = new CollectionOptions(4);
     boolean[] armed = {false};
     DurableCollection.FaultInjector crash =
         p -> {
@@ -881,7 +880,8 @@ class DurableCollectionTest {
   /** Hybrid search fuses both lists: a keyword-only match still appears; a match in both wins. */
   @Test
   void hybridSearchFusesVectorAndKeywordLists() throws IOException {
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(100))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(100))) {
       c.upsert(
           List.of(
               new VectorRecord("both", unit(0), Map.of(), "invoice number A-17"),
@@ -892,14 +892,14 @@ class DurableCollectionTest {
       assertEquals("both", hits.get(0).id());
       assertTrue(ids(hits).contains("keyword-only"), "keyword-only match: " + ids(hits));
       assertTrue(ids(hits).contains("vector-only"), "vector-only match: " + ids(hits));
-      Fusion vectorOnly = Fusion.DEFAULT.withWeights(1, 0);
+      FusionOptions vectorOnly = FusionOptions.DEFAULT.withWeights(1, 0);
       assertEquals(
           ids(c.search(unit(0), 3, null)),
           ids(c.searchHybrid(unit(0), "invoice", 3, null, vectorOnly)));
       assertThrows(
           IllegalArgumentException.class,
-          () -> c.searchHybrid(unit(0), "x", 5, null, Fusion.DEFAULT.withCandidateK(4)));
-      assertThrows(IllegalArgumentException.class, () -> Fusion.DEFAULT.withWeights(-1, 1));
+          () -> c.searchHybrid(unit(0), "x", 5, null, FusionOptions.DEFAULT.withCandidateK(4)));
+      assertThrows(IllegalArgumentException.class, () -> FusionOptions.DEFAULT.withWeights(-1, 1));
     }
   }
 
@@ -909,11 +909,13 @@ class DurableCollectionTest {
    */
   @Test
   void manyOpensWithoutWritesKeepUnflushedData() throws IOException {
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(100))) {
+    try (DurableCollection c =
+        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(100))) {
       c.upsert(List.of(rec("a", unit(0), 1)));
     }
     for (int i = 0; i < 4; i++) {
-      try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(100))) {
+      try (DurableCollection c =
+          DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(100))) {
         assertTrue(c.get("a").isPresent(), "open " + i);
       }
     }
@@ -930,5 +932,30 @@ class DurableCollectionTest {
           .filter(n -> !n.startsWith("collection.db-")) // SQLite's own -wal and -shm files
           .collect(java.util.stream.Collectors.toSet());
     }
+  }
+
+  @Test
+  void openExistingUsesTheStoredSettings() throws IOException {
+    CollectionOptions int8 =
+        new CollectionOptions(100)
+            .withStorage(VectorStorage.INT8, CollectionOptions.DEFAULT_OVERSAMPLE);
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, int8)) {
+      c.upsert(List.of(new VectorRecord("a", unit(1))));
+    }
+    try (DurableCollection c = DurableCollection.openExisting(dir, new CollectionOptions(100))) {
+      assertEquals(DIM, c.dim());
+      assertEquals(Metric.L2, c.metric());
+      assertEquals(VectorStorage.INT8, c.options().storage());
+      assertTrue(c.get("a").isPresent());
+    }
+  }
+
+  @Test
+  void openExistingRefusesADirectoryWithoutACollection() throws IOException {
+    Path empty = Files.createDirectories(dir.resolve("empty"));
+    assertThrows(
+        NoSuchFileException.class,
+        () -> DurableCollection.openExisting(empty, CollectionOptions.defaults()));
+    assertFalse(Files.exists(empty.resolve(DurableCollection.DB_FILE)), "nothing is created");
   }
 }

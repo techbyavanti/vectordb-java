@@ -38,7 +38,7 @@ Filtered search:
    - The memtable stays exact.
    - Every segment written with at least `minRows` rows (default 20,000) gets a graph, built from its float32 vectors before the file is written. With the default memtable of 10,000 IDs, flushes write smaller segments, so in practice compactions build the graphs.
    - A segment with fewer rows has no graph and is searched exactly.
-   - Search uses the graph of a segment only when the segment has at least `minRows` rows and the query has no filter. `Hnsw.OFF` (`minRows` = `Integer.MAX_VALUE`) therefore turns off both the builds and the use of existing graphs; the benchmarks use it to measure exact search on the same collection.
+   - Search uses the graph of a segment only when the segment has at least `minRows` rows and the query has no filter. `HnswOptions.OFF` (`minRows` = `Integer.MAX_VALUE`) therefore turns off both the builds and the use of existing graphs; the benchmarks use it to measure exact search on the same collection.
 3. **Storage:** the graph is a section of the segment file, after the int8 section, under the same CRC32C footer. A flush or a compaction still writes one file, and a partly written graph cannot be used: the checksum fails, and the manifest never lists the file. Layout:
    - Header: `M`, the level-0 maximum (`2 * M`), the top level, the entry node, and the byte offset of each level.
    - Level 0: one slot per row: the neighbor count, then `2 * M` neighbor rows (unused slots are -1).
@@ -46,7 +46,7 @@ Filtered search:
    - Fixed-width slots give the neighbors of a node with one multiplication on level 0 and one binary search on upper levels, read in place from the memory map. Lucene's delta coding is smaller (about 2 bytes per neighbor instead of 4), but needs decoding and an offsets table.
 4. **Build:** nodes are inserted in row order. The level of a node is `floor(-ln(U) * (1 / ln M))` with a `SplittableRandom` of seed 42. Each insertion descends with a beam of 1 to its level, then searches each lower level with a beam of `efConstruction`, selects neighbors with the diversity rule, and adds back links. The build keeps the score of each link, so a full neighbor list is pruned without new scores for the existing links. Scores use the float32 vectors and the collection metric (higher is better; L2 uses the negative squared distance).
 5. **Search:** descend with a beam of 1 from the entry node to level 1, then search level 0 with a beam of `max(efSearch, k)`. Rows that are deleted, or that have a pending tombstone, are traversed but not collected. Graph results have exact float32 scores, so int8 rerank does not apply to them.
-6. **Filtered search** on a graph segment (`FilterStrategy`; small segments and the memtable are always scanned exactly):
+6. **Filtered search** on a graph segment (`FilterStrategy`; small segments and the memtable are always scanned exactly). Each strategy is one `GraphFilter` class, held by its enum constant, so a new strategy does not change the search code (`SegmentSearch`):
    - The filter is a Java predicate on decoded metadata, and there is no metadata index. So the selectivity is estimated from 256 rows drawn at random with a seed per segment (repeatable). A fixed stride was rejected: it aliased with periodic data (lesson L22).
    - `EXACT`: scan every row; decode metadata only for rows that can enter the top k. Its cost does not depend on the selectivity.
    - `IN_GRAPH`: traverse the graph, collect only live matching rows. It stops after scoring `rows / 4` rows, because one visit (a random vector read and a metadata decode) costs several sequential scan rows; then, or when it finds fewer matches than expected, the segment is scanned exactly (as Lucene falls back).
@@ -64,21 +64,48 @@ Filtered search:
 
 ## Measured result
 
-Report: `benchmarks/reports/hnsw.md` (SIFT-1M, L2, 1,000 queries, warm page cache, `M = 16`, `efConstruction = 100`, `minRows = 20,000`). The collection has 9 segments: 5 with graphs (one of 640,000 rows and four of 80,000) and 4 flushed segments of 10,000 rows without graphs. Exact search on the same collection in the same run: p50 65.8 ms.
+Reports: `benchmarks/reports/hnsw.md` (SIFT-1M, GloVe-100, and FiQA-768 in one run, default settings) and `benchmarks/reports/hnsw-768.md` (FiQA-768 with `minRows = 5,000`). 1,000 queries, warm page cache, one thread, `M = 16`, `efConstruction = 100`. Speedup = exact p50 / p50, with exact search on the same collection in the same run.
+
+SIFT-1M (128 dimensions, L2). 9 segments: 5 with graphs (one of 640,000 rows and four of 80,000) and 4 flushed segments of 10,000 rows without graphs. Exact p50 33.3 ms.
 
 | efSearch | recall@10 (ties) | p50 | p95 | speedup |
 |---|---|---|---|---|
-| 10 | 0.814 | 3.10 ms | 3.34 ms | 21.2 |
-| 20 | 0.901 | 3.38 ms | 3.58 ms | 19.5 |
-| 40 | 0.961 | 3.78 ms | 4.14 ms | 17.4 |
-| 80 | 0.985 | 4.52 ms | 5.39 ms | 14.6 |
-| 160 | 0.996 | 5.96 ms | 7.16 ms | 11.0 |
-| 320 | 0.999 | 8.42 ms | 9.93 ms | 7.8 |
+| 10 | 0.814 | 1.54 ms | 1.60 ms | 21.6 |
+| 20 | 0.901 | 1.63 ms | 1.72 ms | 20.4 |
+| 40 | 0.961 | 1.81 ms | 1.90 ms | 18.5 |
+| 80 | 0.985 | 2.13 ms | 2.31 ms | 15.7 |
+| 160 | 0.996 | 2.69 ms | 2.99 ms | 12.4 |
+| 320 | 0.999 | 3.63 ms | 4.15 ms | 9.2 |
 
-- The target is met from `efSearch = 40` (recall 0.961, 17.4 times faster) to 160 (0.996, 11.0 times). The default `efSearch = 100` lies between the measured 80 and 160 rows.
-- The 40,000 rows without graphs set a latency floor. Exact search costs 65.8 ms for 1,000,000 rows, so these rows cost about 2.6 ms (a linear estimate), most of the 3.1 ms at `efSearch = 10`.
-- Writing 1,000,000 rows took 543 s, most of it in graph builds (each 80,000-row graph about 20 s, then one of 640,000 rows). Writes wait during each build, because compaction holds the writer lock.
-- Graph size: 126.7 MB for level 0 (132 bytes per row in graphs), against 512 MB of float32 vectors.
+GloVe-100 (100 dimensions, cosine, 1,183,514 rows). 14 segments: 7 with graphs, 63,514 rows without. Exact p50 31.1 ms.
+
+| efSearch | recall@10 (ties) | p50 | p95 | speedup |
+|---|---|---|---|---|
+| 10 | 0.630 | 1.96 ms | 2.04 ms | 15.9 |
+| 20 | 0.739 | 2.13 ms | 2.29 ms | 14.6 |
+| 40 | 0.825 | 2.41 ms | 2.59 ms | 12.9 |
+| 80 | 0.885 | 2.92 ms | 3.20 ms | 10.7 |
+| 160 | 0.931 | 3.91 ms | 4.40 ms | 8.0 |
+| 320 | 0.962 | 5.67 ms | 6.38 ms | 5.5 |
+
+FiQA-768 (BEIR FiQA corpus, BAAI/bge-base-en-v1.5, 768 dimensions, cosine, 57,638 rows; ground truth by double-precision brute force). With the default `minRows`, its 6 segments of at most 10,000 rows get no graphs, and search is exact (p50 18.8 ms). With `minRows = 5,000`, all 6 segments have graphs. Exact p50 18.2 ms.
+
+| efSearch | recall@10 (ties) | p50 | p95 | speedup |
+|---|---|---|---|---|
+| 10 | 0.883 | 0.61 ms | 0.80 ms | 29.9 |
+| 20 | 0.941 | 0.88 ms | 1.11 ms | 20.8 |
+| 40 | 0.977 | 1.40 ms | 1.73 ms | 13.0 |
+| 80 | 0.991 | 2.29 ms | 2.87 ms | 8.0 |
+| 160 | 0.996 | 3.78 ms | 4.73 ms | 4.8 |
+| 320 | 0.998 | 6.25 ms | 7.76 ms | 2.9 |
+
+- SIFT: the target is met from `efSearch = 40` (recall 0.961, 18.5 times faster) to 160 (0.996, 12.4 times). The default `efSearch = 100` lies between the measured 80 and 160 rows.
+- GloVe is harder for the same graph settings: recall@10 is 0.885 at `efSearch = 80` and 0.931 at 160, and 0.95 needs about 320 (0.962, 5.5 times faster). With the default `efSearch = 100`, expect about 0.9 on data like GloVe. A larger `M` for such data is not measured yet (backlog).
+- FiQA-768: 0.977 at `efSearch = 40` (13.0 times faster), 0.991 at 80 (8.0 times). At 768 dimensions one vector costs 6 times more than at 128, so the speedup falls faster with `efSearch` than on SIFT.
+- Rows without graphs set a latency floor. On SIFT, the 40,000 such rows cost about 1.3 ms (a linear estimate from the exact p50), most of the 1.54 ms at `efSearch = 10`.
+- Build time: writing SIFT-1M took 256 s and GloVe 414 s, most of it in graph builds; FiQA-768 took 32.1 s with graphs and 1.3 s without. Writes wait during each build, because compaction holds the writer lock.
+- Graph size (level 0): 126.7 MB for SIFT (132 bytes per row in graphs) against 512 MB of float32 vectors; 147.8 MB for GloVe; 7.6 MB for FiQA-768 against 177 MB of vectors.
+- These latencies are lower than an earlier SIFT run on the same code (exact 65.8 ms) because the machine had less other load. Only ratios within one run are compared (lesson L20).
 
 Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, `efSearch = 100`; metadata `bucket = row % 100`; reference: exact filtered search in the same run). p50 in ms, recall@10 in brackets when below 1.000.
 

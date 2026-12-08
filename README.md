@@ -2,13 +2,15 @@
 
 A general-purpose vector database in Java 25 (LTS). The core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver.
 
-Status: Phases 0 (foundations) and 1 (storage) are done: `DurableCollection` stores
+Status: Phases 0 (foundations), 1 (storage), and 2 (approximate and hybrid search) are done: `DurableCollection` stores
 a collection in a directory and recovers after a crash (write-ahead log, SQLite records table and
 manifest, memory-mapped segments, tombstones). Compaction merges small segments and drops deleted
 rows. Searches run during writes, flushes, and compactions. Int8 storage cuts scan data by 4 with float32
 rerank, and is 2.7 times faster when the vectors are read from disk. Durability is per request (default)
-or per interval (background sync every 200 ms). Next is Phase 2 (approximate and hybrid
-search). See `docs/plan.md`.
+or per interval (background sync every 200 ms). Large segments have an HNSW graph (recall@10
+0.96 at 18 times faster than exact on SIFT-1M). Filtered search chooses an exact scan or an in-graph
+filter for each segment. Keyword search uses one FTS5 index (BM25), and hybrid search fuses both lists
+with weighted Reciprocal Rank Fusion. The HTTP service (`vectordb-server`, Phase 3) serves collections with an API key, OpenAPI, and Docker; the `v0.3.0` release is next. See `docs/plan.md`.
 
 ## Modules
 
@@ -17,6 +19,7 @@ search). See `docs/plan.md`.
 | `vectordb-core` | The database library |
 | `vectordb-eval` | Dataset loaders (fvecs/ivecs, ann-benchmarks, BEIR) and ranking metrics (recall@k, nDCG@10, MRR, recall@100) |
 | `vectordb-bench` | JMH benchmarks and baseline reports |
+| `vectordb-server` | Spring Boot HTTP service: collections, records, search, API key, OpenAPI (ADR-0009) |
 
 ## Requirements
 
@@ -31,6 +34,27 @@ mvn -B verify          # compile, Error Prone, NullAway, tests, ArchUnit, format
 mvn spotless:apply     # format the code (Google Java Style)
 ./scripts/test.sh      # JDK-only core checks; ends with passed=37 failed=0
 ```
+
+## Run the service
+
+```bash
+docker compose up -d --build --wait        # http://localhost:8080, data in the volume vectordb-data
+# or without Docker:
+java -jar vectordb-server/target/vectordb-server-0.1.0-SNAPSHOT.jar   # data in ./data/collections
+```
+
+Set `VECTORDB_API_KEY` to require the header `X-API-Key` on `/v1/**`. API documentation: `/swagger-ui.html` and `/v3/api-docs`. Health: `/actuator/health/liveness` and `/actuator/health/readiness`.
+
+```bash
+curl -X PUT localhost:8080/v1/collections/docs -H 'Content-Type: application/json' \
+     -d '{"dim": 3, "metric": "cosine"}'
+curl -X PUT localhost:8080/v1/collections/docs/records -H 'Content-Type: application/json' \
+     -d '{"records": [{"id": "a", "vector": [1, 0, 0], "metadata": {"year": 2024}, "text": "red apple"}]}'
+curl localhost:8080/v1/collections/docs/search -H 'Content-Type: application/json' \
+     -d '{"mode": "hybrid", "vector": [1, 0, 0], "text": "apple", "k": 5, "filter": {"year": {"$gte": 2020}}}'
+```
+
+Errors are RFC 9457 Problem Details with a `code` field, for example `collection_not_found`.
 
 ## Datasets and benchmarks
 
@@ -66,17 +90,25 @@ java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchm
 
 # HNSW recall against latency, with an efSearch sweep -> benchmarks/reports/hnsw.md
 java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
-    dev.vectordb.bench.AnnReport --datasets sift-128-euclidean
+    dev.vectordb.bench.AnnReport --datasets sift-128-euclidean,glove-100-angular,fiqa-768-bge-base-en-v1.5
 
 # Filtered search: each filter strategy at selectivities 1% to 90%
 java -Xmx10g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
     dev.vectordb.bench.FilterReport --datasets sift-128-euclidean
 
-# Hybrid search on BEIR: embed once (BAAI/bge-base-en-v1.5), then vector, keyword, and RRF
-./scripts/datasets/fetch.sh nfcorpus fiqa
-for d in scifact nfcorpus fiqa; do .venv/bin/python -I scripts/eval/embed_beir.py $d; done
+# Hybrid search on BEIR and the hand-built smoke set: embed once (BAAI/bge-base-en-v1.5),
+# then vector, keyword, and RRF -> benchmarks/reports/hybrid-beir.md
+./scripts/datasets/fetch.sh nfcorpus fiqa hybrid-smoke
+for d in scifact nfcorpus fiqa hybrid-smoke; do .venv/bin/python -I scripts/eval/embed_beir.py $d; done
 java -Xmx8g --enable-native-access=ALL-UNNAMED -cp vectordb-bench/target/benchmarks.jar \
-    dev.vectordb.bench.HybridReport --datasets scifact,nfcorpus,fiqa
+    dev.vectordb.bench.HybridReport --datasets scifact,nfcorpus,fiqa,hybrid-smoke
+
+# 768-d ANN set from the FiQA embeddings (for AnnReport): data/fiqa-768-bge-base-en-v1.5
+.venv/bin/python -I scripts/datasets/beir_to_ann.py fiqa
+
+# HTTP load test: starts the server JAR, loads FiQA, searches in each mode with 1 to 64 clients
+java -Xmx4g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.LoadTestReport \
+    --server-jar vectordb-server/target/vectordb-server-0.1.0-SNAPSHOT.jar --dataset fiqa
 
 # Check the Java metrics against pytrec_eval on BEIR SciFact
 .venv/bin/python -I scripts/eval/crosscheck_metrics.py scifact

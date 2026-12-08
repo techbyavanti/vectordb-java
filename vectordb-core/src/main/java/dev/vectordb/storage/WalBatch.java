@@ -8,6 +8,7 @@ import java.util.Objects;
  *
  * @param firstSequence sequence number of the first operation, at least 1
  * @param operations the operations, at least one
+ *     <p>Immutable and thread-safe when the operations it holds are not changed.
  */
 public record WalBatch(long firstSequence, List<WalOperation> operations) {
   public WalBatch {

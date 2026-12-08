@@ -3,6 +3,7 @@ package dev.vectordb;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -12,13 +13,16 @@ import org.jspecify.annotations.Nullable;
  * (Phase 2). It is not part of vector search.
  *
  * <p>The vector array is not copied here. The collection copies it on write, so callers can reuse
- * their arrays after the call returns.
+ * their arrays after the call returns. Apart from that array, a record is immutable; it is
+ * thread-safe when no thread changes the array.
  */
 @SuppressWarnings("ArrayRecordComponent") // Vectors are large; see the class comment.
 public record VectorRecord(
     String id, float[] vector, Map<String, Object> metadata, @Nullable String text) {
 
   public VectorRecord {
+    Objects.requireNonNull(id, "id");
+    Objects.requireNonNull(vector, "vector");
     metadata =
         metadata == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(metadata));
   }

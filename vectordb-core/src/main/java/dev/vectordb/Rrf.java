@@ -15,11 +15,10 @@ import java.util.Map;
  *
  * <p>Ties are broken by the best rank in any list, then by record ID, so the result does not depend
  * on hash order.
+ *
+ * <p>Stateless and thread-safe.
  */
 public final class Rrf {
-
-  /** The constant {@code k} of Cormack et al. (2009), also the Elasticsearch default. */
-  public static final int DEFAULT_K = 60;
 
   private Rrf() {}
 

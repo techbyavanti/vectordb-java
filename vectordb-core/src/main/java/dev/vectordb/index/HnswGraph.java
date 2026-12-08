@@ -3,6 +3,9 @@ package dev.vectordb.index;
 /**
  * A read-only HNSW graph over nodes {@code 0} to {@code size() - 1} (ADR-0004). Level 0 holds every
  * node; each higher level holds a subset of the level below it.
+ *
+ * <p>Implementations are read-only to searches, so many threads can search one graph at the same
+ * time.
  */
 public interface HnswGraph {
 
