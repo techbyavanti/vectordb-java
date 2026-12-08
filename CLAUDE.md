@@ -80,4 +80,5 @@ Do not write an unfamiliar feature from scratch. First, search GitHub for open-s
 ## Build
 
 - Target: Java 25 (LTS). Full build: `mvn -B verify`. JDK-only checks: `./scripts/test.sh`.
-- Datasets: `./scripts/setup-python.sh`, then `./scripts/datasets/fetch.sh` (into `data/`, git-ignored).
+- `scripts/run.sh` runs the common tasks (build, test, start, stop, smoke, bench, data, embed), with `--docker` or without it. `docs/runbook.md` explains them. Keep the README short: details go to the runbook, the plan, or an ADR.
+- Datasets: `scripts/run.sh data` (into `data/`, git-ignored).

@@ -1,6 +1,8 @@
 package dev.vectordb.index;
 
 import java.util.SplittableRandom;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 /**
  * Builds an HNSW graph (ADR-0004, decision 4), after hnswlib and Lucene {@code HnswGraphBuilder}.
@@ -61,6 +63,9 @@ public final class HnswBuilder {
     this.selScores = new float[selNodes.length];
   }
 
+  /** Insertions between two checks of the cancellation flag. */
+  static final int CANCEL_CHECK_NODES = 1024;
+
   /**
    * Builds a graph over {@code size} nodes.
    *
@@ -69,11 +74,30 @@ public final class HnswBuilder {
    */
   public static OnHeapHnswGraph build(
       int size, NodeScorer scorer, int m, int efConstruction, long seed) {
+    return build(size, scorer, m, efConstruction, seed, () -> false);
+  }
+
+  /**
+   * As {@link #build(int, NodeScorer, int, int, long)}, but stops when {@code cancelled} returns
+   * true. It is checked every {@link #CANCEL_CHECK_NODES} insertions.
+   *
+   * @throws CancellationException when the build was cancelled
+   */
+  public static OnHeapHnswGraph build(
+      int size,
+      NodeScorer scorer,
+      int m,
+      int efConstruction,
+      long seed,
+      BooleanSupplier cancelled) {
     if (size < 0 || m < 2 || efConstruction < 1) {
       throw new IllegalArgumentException("size >= 0, m >= 2, and efConstruction >= 1 required");
     }
     HnswBuilder b = new HnswBuilder(size, scorer, m, efConstruction, seed);
     for (int node = 0; node < size; node++) {
+      if (node % CANCEL_CHECK_NODES == 0 && cancelled.getAsBoolean()) {
+        throw new CancellationException("graph build cancelled at node " + node);
+      }
       b.insert(node);
     }
     return b.graph;

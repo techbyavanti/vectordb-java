@@ -63,7 +63,7 @@ Not done (open gaps):
 ## 3. Scope
 
 - In scope: int8 quantization with float32 rerank (Phase 1), BM25 hybrid search (Phase 2), Spring Boot API (Phase 3).
-- Backlog: learned embedding models, product quantization, example applications, faster keyword search for long `OR` queries (measured: 51.8 ms p50 at depth 400 on FiQA, 57,638 documents), HNSW graph merge on compaction, concurrent graph build or a build outside the writer lock (measured: 256 s to write SIFT-1M, 414 s for GloVe-100), graphs for small segments or fewer small segments (measured: about 1.3 ms latency floor on SIFT-1M), a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), a metadata index for filters, int8 dot products without dequantizing, Vector API (when final).
+- Backlog: learned embedding models, product quantization, example applications, a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), a metadata index for filters, replication. Phase 4 holds the write stall, keyword search speed, the latency floor, and faster scans.
 - Dependencies: the core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver (`org.xerial:sqlite-jdbc`, from Phase 1). JSpecify annotations are compile-time only. Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 3 adds Spring Boot.
 
 ## 4. Phases
@@ -160,6 +160,22 @@ Acceptance:
 - `docker compose up` starts the service, and the health endpoint returns OK.
 - GitHub Actions builds and tests the project on JDK 25.
 
+### Phase 4: Performance of writes, keyword search, and search latency (v0.4.0)
+
+Status: in progress. Scope chosen by the owner on 2026-12-08 from the measured backlog costs.
+
+Work items:
+1. **Writes without a stall.** Build HNSW graphs and run compactions outside the writer lock, so that upserts continue during a graph build. Commit the result under the lock only. Measured cost in v0.3.0: writes stop during each build; writing SIFT-1M takes 256 s.
+2. **Faster keyword search.** Top-k pruning for `OR` queries with common terms. Measured cost: about 107 ms per FiQA query over HTTP, 51 QPS at 16 clients; a typical query matches 56,891 of 57,638 documents.
+3. **Lower search latency.** Graphs for small segments or fewer small segments, and graphs for collections the size of FiQA (57,638 rows, no graphs with the defaults). Measured cost: about 1.3 ms latency floor on SIFT-1M from 40,000 rows without graphs.
+4. **Faster scans.** Integer dot products for int8 codes and a SIMD path for float32 scans (the Vector API is still an incubator module; ADR-0007 decision 5). Measured cost: int8 scans are slower than float32 scans when the data is in memory (ADR-0005).
+
+Acceptance (each measured against the v0.3.0 behavior in the same run, lesson L20):
+- Item 1: during a SIFT-1M load, the longest upsert wait is at least 10 times shorter than with builds under the writer lock; recall and the crash tests are unchanged.
+- Item 2: FiQA keyword p50 at least 2 times lower, with nDCG@10 within 0.005 of the current value on SciFact, NFCorpus, and FiQA.
+- Item 3: FiQA-768 with default settings reaches recall@10 of at least 0.95 at least 5 times faster than exact search; the SIFT-1M p50 at `efSearch` 40 is lower than before at the same recall.
+- Item 4: the int8 scan is faster than the float32 scan on warm data (JMH), with unchanged results.
+
 ## 5. Build and CI
 
 - Build tool: Maven. `maven.compiler.release` = 25.
@@ -250,3 +266,5 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-07 | Code-quality pass (open-closed principle, single responsibility). Option types moved out of `DurableCollection` into their own files (`CollectionOptions`, `HnswOptions`, `FusionOptions`, `VectorStorage`, `Durability`, `FilterStrategy`). `Metric` carries its behavior (`prepare`, `isDistance`); no metric checks are left in the core. Each filter strategy is a `GraphFilter` class held by its enum constant; segment search is in `SegmentSearch`, segment writes for flush and compaction in `NewSegment`, schema migrations in `SchemaMigrations` (version = number of migrations). `DurableCollection` went from 1,794 to about 1,090 lines. `Hit` now copies its metadata; every public type states its thread safety. Rules added to `docs/engineering-standards.md` and `CLAUDE.md`. |
 | 2026-12-07 | Phase 3 items 1 to 8: `vectordb-server` (Spring Boot 4.2.0; the parent POM imports its BOM, so JUnit is now Jupiter 6), ADR-0009 (HTTP API), Docker and compose, CI image job, load test. Core additions: `DurableCollection.openExisting`, numeric equality and `atLeast`/`atMost` in `Filters`, and keyword search on a pool of read-only connections (`KeywordReader`), which the load test showed was needed (lessons L24, L25). |
 | 2026-12-08 | Release preparation for `v0.3.0`: `LICENSE` (MIT, copyright `techbyavanti`, chosen by the owner), `CHANGELOG.md`, and a configuration table in the README. CI on GitHub passed both jobs (build and tests on JDK 25; Docker image with health check). |
+| 2026-12-08 | `v0.3.0` released (tag and GitHub release with the server JAR); version `0.4.0-SNAPSHOT`. Phase 4 added with four items chosen by the owner from the measured backlog: writes without a stall, faster keyword search, lower search latency, faster scans. |
+| 2026-12-08 | `scripts/run.sh` (build, test, start, stop, status, logs, smoke, bench, data, embed; `--docker` for build, test, the service, and benchmarks), `docs/runbook.md`, and a short README, as the owner asked. The compose file reads `PORT`. |

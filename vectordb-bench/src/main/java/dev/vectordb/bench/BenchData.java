@@ -130,6 +130,7 @@ public final class BenchData {
       }
       c.upsert(batch);
       c.flush();
+      c.compact(); // waits for background merges, so every report measures a complete layout
     }
     return (System.nanoTime() - t0) / 1e9;
   }

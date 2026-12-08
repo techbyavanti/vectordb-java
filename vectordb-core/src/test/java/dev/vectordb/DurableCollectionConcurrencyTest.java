@@ -120,7 +120,8 @@ class DurableCollectionConcurrencyTest {
   @Test
   void noSegmentFileIsDeletedWhileASnapshotUsesIt() throws IOException {
     try (DurableCollection c =
-        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(10, 3))) {
+        DurableCollection.open(
+            dir, DIM, Metric.DOT, new CollectionOptions(10, 3).withCompaction(Compaction.INLINE))) {
       for (int s = 0; s < 2; s++) {
         c.upsert(batch(s)); // segments 1 and 2
       }

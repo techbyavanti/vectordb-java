@@ -15,6 +15,7 @@ import dev.vectordb.storage.WalReader;
 import dev.vectordb.storage.WalWriter;
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -30,7 +31,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
@@ -101,6 +106,11 @@ public final class DurableCollection implements Closeable {
     BEFORE_COMMIT,
     /** The manifest is committed; the old WAL and deleted-rows files are not deleted. */
     AFTER_COMMIT,
+    /**
+     * A merge ran: its segment file is written, nothing is committed, and in {@link
+     * Compaction#BACKGROUND} mode the writer lock is not held, so writes can go on here.
+     */
+    AFTER_MERGE_RUN,
     /** The merged segment file is written and forced; the compaction is not committed. */
     AFTER_COMPACTION_WRITE,
     /** The compaction is committed; the input segment files are not deleted. */
@@ -161,6 +171,22 @@ public final class DurableCollection implements Closeable {
   private @Nullable ScheduledExecutorService syncer;
 
   private volatile boolean closed;
+
+  /** Set by close: background merges stop and are not committed. */
+  private volatile boolean stopping;
+
+  /** The merge thread, or null with {@link Compaction#INLINE}. */
+  private final @Nullable ExecutorService merger;
+
+  /** The last task given to the merge thread. Written under the writer lock. */
+  private volatile @Nullable Future<?> backgroundMerge;
+
+  /** Segments that a running merge uses; no other merge selects them. Writer lock held. */
+  private final Set<Long> merging = new HashSet<>();
+
+  /** The next unused segment ID, reserved in memory (see {@link #allocateSegmentId}). */
+  private long nextSegmentId;
+
   private volatile @Nullable Exception failure;
 
   /** A mapped segment, shared by snapshots. Unmapped when the last reference is released. */
@@ -181,6 +207,12 @@ public final class DurableCollection implements Closeable {
     this.store = store;
     this.keywords = keywords;
     this.manifest = manifest;
+    this.nextSegmentId = manifest.nextSegmentId();
+    this.merger =
+        options.compaction() == Compaction.BACKGROUND
+            ? Executors.newSingleThreadExecutor(
+                Thread.ofPlatform().daemon().name("vectordb-merge-" + dir.getFileName()).factory())
+            : null;
     this.memVectors = newMemtable();
     this.current = new Snapshot(memVectors, List.of());
   }
@@ -685,6 +717,7 @@ public final class DurableCollection implements Closeable {
    * @return the number of compactions run
    */
   public int compact() throws IOException {
+    awaitMerges(); // the merge thread needs the writer lock to finish
     writer.lock();
     try {
       checkUsable();
@@ -705,8 +738,26 @@ public final class DurableCollection implements Closeable {
   public void close() throws IOException {
     try {
       stopSyncer();
+      stopMerger();
     } finally {
       closeUnderWriterLock();
+    }
+  }
+
+  /** Cancels a running background merge and waits for the merge thread to end. */
+  private void stopMerger() throws IOException {
+    stopping = true;
+    if (merger == null) {
+      return;
+    }
+    merger.shutdown();
+    try {
+      if (!merger.awaitTermination(1, TimeUnit.MINUTES)) {
+        throw new IOException("the merge thread did not stop");
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new InterruptedIOException("interrupted while stopping the merge thread");
     }
   }
 
@@ -851,7 +902,6 @@ public final class DurableCollection implements Closeable {
       return;
     }
     // Only this writer changes the memtable, so it is frozen while the writer lock is held.
-    long segmentId = manifest.nextSegmentId();
     List<String> ids = new ArrayList<>();
     List<Long> seqs = new ArrayList<>();
     for (Map.Entry<String, Long> e : memSequences.entrySet()) {
@@ -861,6 +911,8 @@ public final class DurableCollection implements Closeable {
       }
     }
     int rows = ids.size();
+    // A flush of deletes only writes no segment and needs no ID.
+    long segmentId = rows > 0 ? allocateSegmentId() : 0;
     NewSegment segment = new NewSegment(segmentId, dim, rows);
     for (int r = 0; r < rows; r++) {
       VectorRecord rec = memVectors.get(ids.get(r)).orElseThrow();
@@ -928,60 +980,170 @@ public final class DurableCollection implements Closeable {
     }
     walFiles.clear();
     startWal();
-    compactWhileDue();
-  }
-
-  private int compactWhileDue() throws IOException {
-    int runs = 0;
-    while (true) {
-      List<Long> selected =
-          CompactionPolicy.select(
-              manifest.segments(), options.memtableLimit(), options.segmentsPerTier());
-      if (selected.isEmpty()) {
-        return runs;
-      }
-      compact(selected);
-      runs++;
-    }
+    scheduleMerges();
   }
 
   /**
-   * Merges the selected segments into one new segment without their deleted rows. Rows with a
-   * pending tombstone are copied; their records-table location moves with them, so the pending
-   * tombstones are rebuilt on the new rows.
+   * After a flush: runs the due merges now ({@link Compaction#INLINE}), or starts the merge thread
+   * when it is not running ({@link Compaction#BACKGROUND}). Writer lock held.
    */
-  private void compact(List<Long> selected) throws IOException {
-    List<SegmentView> inputs = new ArrayList<>();
-    int rows = 0;
-    for (long id : selected) {
-      SegmentView v = view(current.segments(), id);
-      inputs.add(v);
-      rows += v.segment().rows() - v.deleted().count();
+  private void scheduleMerges() throws IOException {
+    if (merger == null) {
+      compactWhileDue();
+      return;
     }
-    long segmentId = manifest.nextSegmentId();
-    NewSegment segment = new NewSegment(segmentId, dim, rows);
-    for (SegmentView v : inputs) {
-      Segment seg = v.segment();
-      for (int r = 0; r < seg.rows(); r++) {
-        if (!v.deleted().isDeleted(r)) {
-          segment.add(seg.recordId(r), seg.sequence(r), seg.vector(r), seg.metadataBytes(r));
+    Future<?> running = backgroundMerge;
+    if (running == null || running.isDone()) {
+      backgroundMerge = merger.submit(this::mergeInBackground);
+    }
+  }
+
+  /** Runs the due merges in this thread, holding the writer lock. */
+  private int compactWhileDue() throws IOException {
+    int runs = 0;
+    for (Merge m = planMerge(); m != null; m = planMerge()) {
+      try {
+        Merge.Output out = m.run(dir, dim, options, metric, () -> false);
+        faults.at(CrashPoint.AFTER_MERGE_RUN);
+        commitMerge(m, out);
+      } finally {
+        finishMerge(m);
+      }
+      runs++;
+    }
+    return runs;
+  }
+
+  /**
+   * The merge thread: plans and commits each merge under the writer lock, and runs it without the
+   * lock. An error makes the collection unusable, as a failed drain does; close cancels it.
+   */
+  private void mergeInBackground() {
+    while (true) {
+      Merge m;
+      writer.lock();
+      try {
+        if (stopping || failure != null) {
+          return;
         }
+        m = planMerge();
+      } finally {
+        writer.unlock();
+      }
+      if (m == null) {
+        return;
+      }
+      boolean committed = false;
+      try {
+        Merge.Output out = m.run(dir, dim, options, metric, () -> stopping);
+        faults.at(CrashPoint.AFTER_MERGE_RUN);
+        writer.lock();
+        try {
+          if (!stopping && failure == null) {
+            commitMerge(m, out);
+            committed = true;
+          }
+        } finally {
+          writer.unlock();
+        }
+      } catch (CancellationException e) {
+        // close() cancelled the merge; Merge.run deleted its file
+      } catch (IOException | RuntimeException e) {
+        recordFailure(e);
+      } catch (Error e) {
+        recordFailure(new IOException("background compaction failed", e));
+        throw e;
+      } finally {
+        endMerge(m, committed);
+      }
+      if (!committed) {
+        return;
       }
     }
+  }
+
+  private void recordFailure(Exception e) {
+    writer.lock();
+    try {
+      if (failure == null) {
+        failure = e;
+      }
+    } finally {
+      writer.unlock();
+    }
+  }
+
+  /** Ends a merge of the merge thread; deletes the file of a merge that did not commit. */
+  private void endMerge(Merge m, boolean committed) {
+    writer.lock();
+    try {
+      finishMerge(m);
+      if (!committed) {
+        Files.deleteIfExists(dir.resolve(Segment.fileName(m.segmentId())));
+      }
+    } catch (IOException e) {
+      if (failure == null) {
+        failure = e;
+      }
+    } finally {
+      writer.unlock();
+    }
+  }
+
+  /** Plans the next due merge of segments that no other merge uses, or null. Writer lock held. */
+  private @Nullable Merge planMerge() {
+    List<Manifest.SegmentEntry> free = new ArrayList<>();
+    for (Manifest.SegmentEntry e : manifest.segments()) {
+      if (!merging.contains(e.id())) {
+        free.add(e);
+      }
+    }
+    List<Long> selected =
+        CompactionPolicy.select(free, options.memtableLimit(), options.segmentsPerTier());
+    if (selected.isEmpty()) {
+      return null;
+    }
+    List<SegmentView> inputs = new ArrayList<>(selected.size());
+    for (long id : selected) {
+      inputs.add(view(current.segments(), id));
+    }
+    merging.addAll(selected);
+    return new Merge(allocateSegmentId(), inputs);
+  }
+
+  /**
+   * Commits a merge that ran: carries the deletes made since it started into the new segment,
+   * commits the manifest, publishes the new segment list, and retires the inputs. Rows with a
+   * pending tombstone were copied; their records-table location moved with them, so the pending
+   * tombstones are rebuilt on the new rows. Writer lock held.
+   */
+  private void commitMerge(Merge m, Merge.Output out) throws IOException {
+    List<Long> selected = m.inputIds();
+    List<SegmentView> inputs = new ArrayList<>(selected.size());
+    for (long id : selected) {
+      inputs.add(view(current.segments(), id));
+    }
+    Manifest.SegmentEntry entry = out.entry();
     List<Manifest.SegmentEntry> added = new ArrayList<>();
-    if (rows > 0) {
-      added.add(segment.write(dir, options, metric));
+    if (entry != null) {
+      int[] carried = m.carriedDeletes(out, inputs);
+      if (carried.length > 0) {
+        DeletedRows d = DeletedRows.none(entry.rows()).with(carried);
+        d.write(dir, entry.id(), 1);
+        entry = new Manifest.SegmentEntry(entry.id(), entry.rows(), 1, d.count());
+      }
+      added.add(entry);
     }
     faults.at(CrashPoint.AFTER_COMPACTION_WRITE);
     FileSync.forceDirectory(dir);
 
     Manifest previous = manifest;
-    manifest =
-        store.commit(new Manifest.Commit(added, selected, List.of(), segment.locations(), 0));
+    manifest = store.commit(new Manifest.Commit(added, selected, List.of(), out.locations(), 0));
     faults.at(CrashPoint.AFTER_COMPACTION_COMMIT);
 
     // Committed. Publish the new segment list, then retire the inputs.
-    SegmentView fresh = rows > 0 ? openSegment(manifest.segment(segmentId).orElseThrow()) : null;
+    SegmentView fresh =
+        entry == null ? null : openSegment(manifest.segment(entry.id()).orElseThrow());
     List<RecordStore.Location> stale = store.staleRows();
     Set<Long> removed = new HashSet<>(selected);
     Lock w = state.writeLock();
@@ -1006,6 +1168,36 @@ public final class DurableCollection implements Closeable {
       if (gen > 0) {
         Files.deleteIfExists(dir.resolve(DeletedRows.fileName(v.id(), gen)));
       }
+    }
+  }
+
+  /** Frees the inputs of a merge for later merges and drops its references. Writer lock held. */
+  private void finishMerge(Merge m) throws IOException {
+    merging.removeAll(m.inputIds());
+    m.release();
+  }
+
+  /**
+   * A new segment ID. IDs are reserved in memory, so a background merge and a flush can each hold
+   * one; an ID that never commits leaves only a file that recovery deletes. Writer lock held.
+   */
+  private long allocateSegmentId() {
+    return nextSegmentId++;
+  }
+
+  /** Waits until the merge thread has no running merge. Call without the writer lock. */
+  void awaitMerges() throws IOException {
+    Future<?> running = backgroundMerge;
+    if (running == null) {
+      return;
+    }
+    try {
+      running.get();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new InterruptedIOException("interrupted while waiting for a compaction");
+    } catch (ExecutionException e) {
+      throw new IOException("background compaction failed", e.getCause());
     }
   }
 

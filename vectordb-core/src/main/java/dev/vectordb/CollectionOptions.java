@@ -16,6 +16,7 @@ import java.util.Objects;
  * @param durability when a write is forced to disk
  * @param syncInterval with {@link Durability#INTERVAL}: the time between two background drains
  * @param hnsw the approximate index of large segments (ADR-0004)
+ * @param compaction where compactions run; {@link Compaction#BACKGROUND} by default
  */
 public record CollectionOptions(
     int memtableLimit,
@@ -24,7 +25,8 @@ public record CollectionOptions(
     int oversample,
     Durability durability,
     Duration syncInterval,
-    HnswOptions hnsw) {
+    HnswOptions hnsw,
+    Compaction compaction) {
   /** Default rerank oversample factor (ADR-0005; set by the Phase 1 measurement). */
   public static final int DEFAULT_OVERSAMPLE = 4;
 
@@ -50,6 +52,7 @@ public record CollectionOptions(
       throw new IllegalArgumentException("syncInterval must be at least 1 ms: " + syncInterval);
     }
     Objects.requireNonNull(hnsw, "hnsw");
+    Objects.requireNonNull(compaction, "compaction");
   }
 
   /** Float32, per-request options with the given memtable limit and segments per tier. */
@@ -61,7 +64,8 @@ public record CollectionOptions(
         DEFAULT_OVERSAMPLE,
         Durability.REQUEST,
         DEFAULT_SYNC_INTERVAL,
-        HnswOptions.DEFAULT);
+        HnswOptions.DEFAULT,
+        Compaction.BACKGROUND);
   }
 
   /** Float32 options with the given memtable limit and 8 segments per tier. */
@@ -71,7 +75,8 @@ public record CollectionOptions(
 
   /**
    * The defaults: float32, a memtable of 10,000 IDs, 8 segments per tier (Lucene's default),
-   * durability per request, and HNSW graphs for segments of 20,000 rows or more.
+   * durability per request, HNSW graphs for segments of 20,000 rows or more, and compactions in the
+   * background.
    */
   public static CollectionOptions defaults() {
     return new CollectionOptions(10_000, 8);
@@ -80,18 +85,52 @@ public record CollectionOptions(
   /** These options with another storage and oversample factor. */
   public CollectionOptions withStorage(VectorStorage newStorage, int newOversample) {
     return new CollectionOptions(
-        memtableLimit, segmentsPerTier, newStorage, newOversample, durability, syncInterval, hnsw);
+        memtableLimit,
+        segmentsPerTier,
+        newStorage,
+        newOversample,
+        durability,
+        syncInterval,
+        hnsw,
+        compaction);
   }
 
   /** These options with another durability and sync interval. */
   public CollectionOptions withDurability(Durability newDurability, Duration newSyncInterval) {
     return new CollectionOptions(
-        memtableLimit, segmentsPerTier, storage, oversample, newDurability, newSyncInterval, hnsw);
+        memtableLimit,
+        segmentsPerTier,
+        storage,
+        oversample,
+        newDurability,
+        newSyncInterval,
+        hnsw,
+        compaction);
   }
 
   /** These options with other HNSW settings. */
   public CollectionOptions withHnsw(HnswOptions newHnsw) {
     return new CollectionOptions(
-        memtableLimit, segmentsPerTier, storage, oversample, durability, syncInterval, newHnsw);
+        memtableLimit,
+        segmentsPerTier,
+        storage,
+        oversample,
+        durability,
+        syncInterval,
+        newHnsw,
+        compaction);
+  }
+
+  /** These options with another compaction mode. */
+  public CollectionOptions withCompaction(Compaction newCompaction) {
+    return new CollectionOptions(
+        memtableLimit,
+        segmentsPerTier,
+        storage,
+        oversample,
+        durability,
+        syncInterval,
+        hnsw,
+        newCompaction);
   }
 }

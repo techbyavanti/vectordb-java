@@ -182,12 +182,15 @@ class ManifestTest {
   }
 
   @Test
-  void removedSegmentIdsAreNeverReused() throws IOException {
+  void aLiveSegmentIdCannotBeAddedAgainAndTheNextIdOnlyGrows() throws IOException {
     try (RecordStore s = RecordStore.open(db())) {
       s.commit(flush(1, 0, 0));
-      s.commit(new Commit(List.of(), List.of(1L), List.of(), List.of(), 0));
-      assertEquals(2, s.readManifest().nextSegmentId());
-      assertThrows(IllegalArgumentException.class, () -> s.commit(flush(1, 0, 0)));
+      assertThrows(IllegalArgumentException.class, () -> s.commit(flush(1, 0, 0)), "1 is live");
+      s.commit(flush(3, 0, 0));
+      // A background merge reserved ID 2 before the flush of 3; it commits later (ADR-0001).
+      s.commit(
+          new Commit(List.of(new SegmentEntry(2, 1, 0, 0)), List.of(1L), List.of(), List.of(), 0));
+      assertEquals(4, s.readManifest().nextSegmentId());
     }
   }
 

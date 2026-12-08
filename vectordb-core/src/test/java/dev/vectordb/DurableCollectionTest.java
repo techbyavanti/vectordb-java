@@ -230,7 +230,9 @@ class DurableCollectionTest {
   /** Each flush writes a new deleted-rows generation and removes the old one. */
   @Test
   void flushReplacesDeletedRowsFilesUntilCompactionRewritesTheSegment() throws IOException {
-    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT)) {
+    try (DurableCollection c =
+        DurableCollection.open(
+            dir, DIM, Metric.DOT, CollectionOptions.defaults().withCompaction(Compaction.INLINE))) {
       List<VectorRecord> recs = new ArrayList<>();
       for (int i = 0; i < 10; i++) {
         recs.add(rec("id-" + i, unit(i), 1));
@@ -265,7 +267,11 @@ class DurableCollectionTest {
       big.add(rec("big-" + i, randomVector(rnd), 0));
     }
     try (DurableCollection c =
-        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(100, 3))) {
+        DurableCollection.open(
+            dir,
+            DIM,
+            Metric.DOT,
+            new CollectionOptions(100, 3).withCompaction(Compaction.INLINE))) {
       c.upsert(big); // flushes one segment of 100 rows
     }
     byte[] bigSegment = Files.readAllBytes(dir.resolve("seg_1.seg"));
@@ -278,7 +284,12 @@ class DurableCollectionTest {
           }
         };
     try (DurableCollection c =
-        DurableCollection.open(dir, DIM, Metric.DOT, new CollectionOptions(10, 3), count)) {
+        DurableCollection.open(
+            dir,
+            DIM,
+            Metric.DOT,
+            new CollectionOptions(10, 3).withCompaction(Compaction.INLINE),
+            count)) {
       for (int s = 0; s < 3; s++) {
         List<VectorRecord> small = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
@@ -356,7 +367,7 @@ class DurableCollectionTest {
             throw new IOException("simulated crash at " + p);
           }
         };
-    CollectionOptions options = new CollectionOptions(10, 3);
+    CollectionOptions options = new CollectionOptions(10, 3).withCompaction(Compaction.INLINE);
     DurableCollection c = DurableCollection.open(dir, DIM, Metric.COSINE, options, crash);
     try {
       for (int s = 0; s < 3; s++) {
@@ -402,7 +413,7 @@ class DurableCollectionTest {
   /** Plan item 13: text is stored with the record and survives flush, reopen, and compaction. */
   @Test
   void textSurvivesFlushReopenAndCompaction() throws IOException {
-    CollectionOptions options = new CollectionOptions(10, 2);
+    CollectionOptions options = new CollectionOptions(10, 2).withCompaction(Compaction.INLINE);
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, options)) {
       c.upsert(List.of(new VectorRecord("a", unit(0), Map.of(), "a café in Zürich")));
       assertEquals("a café in Zürich", c.get("a").orElseThrow().text(), "in the memtable");

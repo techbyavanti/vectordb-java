@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -68,6 +69,18 @@ final class NewSegment {
    */
   Manifest.SegmentEntry write(Path dir, CollectionOptions options, Metric metric)
       throws IOException {
+    return write(dir, options, metric, () -> false);
+  }
+
+  /**
+   * As {@link #write(Path, CollectionOptions, Metric)}, but the graph build stops when {@code
+   * cancelled} returns true.
+   *
+   * @throws java.util.concurrent.CancellationException when the build was cancelled
+   */
+  Manifest.SegmentEntry write(
+      Path dir, CollectionOptions options, Metric metric, BooleanSupplier cancelled)
+      throws IOException {
     if (rows == 0 || rows != ids.length) {
       throw new IllegalStateException("added " + rows + " of " + ids.length + " rows");
     }
@@ -81,7 +94,7 @@ final class NewSegment {
         sequences,
         metadata,
         options.storage() == VectorStorage.INT8,
-        graph(options.hnsw(), metric));
+        graph(options.hnsw(), metric, cancelled));
     return new Manifest.SegmentEntry(id, rows, 0, 0);
   }
 
@@ -89,12 +102,13 @@ final class NewSegment {
    * The HNSW graph of this segment, or null when it is below {@link HnswOptions#minRows}. Scores
    * use the float32 vectors (already unit length for cosine) with the collection metric.
    */
-  private @Nullable OnHeapHnswGraph graph(HnswOptions h, Metric metric) {
+  private @Nullable OnHeapHnswGraph graph(HnswOptions h, Metric metric, BooleanSupplier cancelled) {
     if (rows < h.minRows()) {
       return null;
     }
     NodeScorer scorer = metric.isDistance() ? this::negativeSquaredDistance : this::dot;
-    return HnswBuilder.build(rows, scorer, h.m(), h.efConstruction(), HnswBuilder.DEFAULT_SEED);
+    return HnswBuilder.build(
+        rows, scorer, h.m(), h.efConstruction(), HnswBuilder.DEFAULT_SEED, cancelled);
   }
 
   private float dot(int a, int b) {

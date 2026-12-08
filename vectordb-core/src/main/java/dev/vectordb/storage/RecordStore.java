@@ -476,9 +476,11 @@ public final class RecordStore implements Closeable {
           throw new IllegalArgumentException("removed segment " + id + " is not live");
         }
       }
+      // The writer reserves segment IDs in memory, so a background merge can commit an ID below
+      // the next ID of the manifest (ADR-0001 decision 10). An ID must not be live.
       for (Manifest.SegmentEntry s : commit.addedSegments()) {
-        if (s.id() < current.nextSegmentId() || !live.add(s.id())) {
-          throw new IllegalArgumentException("segment ID " + s.id() + " was already used");
+        if (!live.add(s.id())) {
+          throw new IllegalArgumentException("segment ID " + s.id() + " is already live");
         }
         next = Math.max(next, s.id() + 1);
       }
