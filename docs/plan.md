@@ -176,6 +176,23 @@ Acceptance (each measured against the v0.3.0 behavior in the same run, lesson L2
 - Item 3: FiQA-768 with default settings reaches recall@10 of at least 0.95 at least 5 times faster than exact search; the SIFT-1M p50 at `efSearch` 40 is lower than before at the same recall.
 - Item 4: the int8 scan is faster than the float32 scan on warm data (JMH), with unchanged results.
 
+### Phase 5: Web UI (after Phase 4)
+
+Status: planned. Requested by the owner on 2026-12-08: a simple React UI to try the search, load different collections, search them, and do all operations, similar to the Elasticsearch tools.
+
+Work items (to refine when the phase starts; compare open-source UIs first, for example Kibana Dev Tools, elasticvue, and the Qdrant web UI, and record the comparison in a new ADR):
+1. **Collections:** list, create (dimension, metric, storage), describe (settings, record count), delete with a confirmation.
+2. **Load data:** upload records as JSON Lines (ID, vector, metadata, text) in batches, with progress; load a prepared dataset (for example BEIR SciFact with its embeddings).
+3. **Search:** vector, keyword, and hybrid modes; `k`; a filter editor in the ADR-0009 syntax; fusion settings; results with scores and metadata. "More like this": search with the vector of a result.
+4. **Records:** get by ID, view the vector, metadata, and text; delete.
+5. **Maintenance:** flush and compact; health and settings of the service.
+6. **Request console:** send any API request and see the JSON response, as in Kibana Dev Tools.
+7. **Delivery:** a React app (Vite, TypeScript) in its own module, served by `vectordb-server` or by its own container in the compose file; it sends the API key.
+
+Open questions:
+- Text-only vector search needs an embedding model on the server or in the UI. Without one, the UI offers keyword search, "more like this", and pasted vectors.
+- Same origin (served by the server) or CORS settings for a separate container.
+
 ## 5. Build and CI
 
 - Build tool: Maven. `maven.compiler.release` = 25.
@@ -268,3 +285,4 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-08 | Release preparation for `v0.3.0`: `LICENSE` (MIT, copyright `techbyavanti`, chosen by the owner), `CHANGELOG.md`, and a configuration table in the README. CI on GitHub passed both jobs (build and tests on JDK 25; Docker image with health check). |
 | 2026-12-08 | `v0.3.0` released (tag and GitHub release with the server JAR); version `0.4.0-SNAPSHOT`. Phase 4 added with four items chosen by the owner from the measured backlog: writes without a stall, faster keyword search, lower search latency, faster scans. |
 | 2026-12-08 | `scripts/run.sh` (build, test, start, stop, status, logs, smoke, bench, data, embed; `--docker` for build, test, the service, and benchmarks), `docs/runbook.md`, and a short README, as the owner asked. The compose file reads `PORT`. |
+| 2026-12-08 | Phase 5 (web UI in React) added as the owner asked, to start after Phase 4. |
