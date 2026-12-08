@@ -120,6 +120,39 @@ class BackgroundCompactionTest {
     }
   }
 
+  /**
+   * Regression: a record deleted, flushed (so its records-table row is purged), and written again
+   * during a merge has no location; the merge commit must not bind it to its copied old row, which
+   * the commit marks deleted. Found by the stress test in a Linux container.
+   */
+  @Test
+  void aRecordWrittenAgainDuringAMergeKeepsItsOwnLocation() throws Exception {
+    PausedMerge pause = new PausedMerge();
+    CollectionOptions options = new CollectionOptions(10, 3);
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options, pause)) {
+      writeThreeSegments(c);
+      pause.awaitPause();
+      c.delete(List.of("s0-4"));
+      c.flush(); // the old row of s0-4 is deleted, and its records-table row purged
+      c.upsert(List.of(new VectorRecord("s0-4", vector(new Random(11)), Map.of("v", 3))));
+      pause.proceed.countDown();
+      c.awaitMerges();
+
+      assertTrue(
+          c.storedRecord("s0-4").orElseThrow().location() == null,
+          "the new version is only in the memtable");
+      assertEquals(3, c.get("s0-4").orElseThrow().metadata().get("v"));
+      assertEquals(30, c.size());
+      c.flush();
+      c.compact();
+      assertEquals(30, c.size());
+    }
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2)) {
+      assertEquals(30, c.size());
+      assertEquals(3, c.get("s0-4").orElseThrow().metadata().get("v"));
+    }
+  }
+
   @Test
   void closeDuringAMergeDoesNotCommitIt() throws Exception {
     PausedMerge pause = new PausedMerge();
@@ -136,6 +169,12 @@ class BackgroundCompactionTest {
                 throw new IllegalStateException(e);
               }
             });
+    // close() sets its stop flag, then waits with a timeout for the merge thread. Release the
+    // merge only when close() waits, so the merge sees the flag and does not commit.
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_S);
+    while (closer.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) {
+      Thread.onSpinWait();
+    }
     pause.proceed.countDown();
     closer.join(TimeUnit.SECONDS.toMillis(TIMEOUT_S));
     assertFalse(closer.isAlive(), "close returned");

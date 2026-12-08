@@ -500,6 +500,12 @@ public final class RecordStore implements Closeable {
           throw new IllegalArgumentException("location in segment " + l.segment() + " not live");
         }
       }
+      for (Manifest.RecordMove m : commit.moves()) {
+        if (!live.contains(m.toSegment()) || !commit.removedSegments().contains(m.fromSegment())) {
+          throw new IllegalArgumentException(
+              "a move must go from a removed segment to a live one: " + m);
+        }
+      }
       long flushed = Math.max(current.flushedSequence(), commit.flushedSequence());
 
       try (PreparedStatement add =
@@ -511,6 +517,10 @@ public final class RecordStore implements Closeable {
               connection.prepareStatement(
                   "UPDATE records SET segment = ?, seg_row = ?, seg_seq = ?"
                       + " WHERE id = ? AND seq >= ? AND (seg_seq IS NULL OR seg_seq <= ?)");
+          PreparedStatement move =
+              connection.prepareStatement(
+                  "UPDATE records SET segment = ?, seg_row = ?"
+                      + " WHERE id = ? AND segment = ? AND seg_row = ?");
           PreparedStatement purge =
               connection.prepareStatement("DELETE FROM records WHERE deleted = 1 AND seq <= ?");
           PreparedStatement del = connection.prepareStatement("DELETE FROM segments WHERE id = ?");
@@ -544,6 +554,15 @@ public final class RecordStore implements Closeable {
           loc.addBatch();
         }
         loc.executeBatch();
+        for (Manifest.RecordMove m : commit.moves()) {
+          move.setLong(1, m.toSegment());
+          move.setInt(2, m.toRow());
+          move.setString(3, m.id());
+          move.setLong(4, m.fromSegment());
+          move.setInt(5, m.fromRow());
+          move.addBatch();
+        }
+        move.executeBatch();
         purge.setLong(1, flushed);
         purge.executeUpdate();
         for (long id : commit.removedSegments()) {

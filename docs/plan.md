@@ -162,7 +162,7 @@ Acceptance:
 
 ### Phase 4: Performance of writes, keyword search, and search latency (v0.4.0)
 
-Status: in progress. Scope chosen by the owner on 2026-12-08 from the measured backlog costs.
+Status: in progress. Scope chosen by the owner on 2026-12-08 from the measured backlog costs. Item 1 done: compactions run in the background with carried deletes (ADR-0001 decision 10); on SIFT-1M the longest upsert wait fell from 380.8 s to 0.55 s (690 times), with the same recall (`benchmarks/reports/write-stall.md`).
 
 Work items:
 1. **Writes without a stall.** Build HNSW graphs and run compactions outside the writer lock, so that upserts continue during a graph build. Commit the result under the lock only. Measured cost in v0.3.0: writes stop during each build; writing SIFT-1M takes 256 s.
@@ -286,3 +286,5 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-08 | `v0.3.0` released (tag and GitHub release with the server JAR); version `0.4.0-SNAPSHOT`. Phase 4 added with four items chosen by the owner from the measured backlog: writes without a stall, faster keyword search, lower search latency, faster scans. |
 | 2026-12-08 | `scripts/run.sh` (build, test, start, stop, status, logs, smoke, bench, data, embed; `--docker` for build, test, the service, and benchmarks), `docs/runbook.md`, and a short README, as the owner asked. The compose file reads `PORT`. |
 | 2026-12-08 | Phase 5 (web UI in React) added as the owner asked, to start after Phase 4. |
+| 2026-12-08 | Phase 4 item 1 done: background compaction (three phases, Lucene-style carried deletes, in-memory segment IDs, `Compaction.INLINE` for tests). SIFT-1M longest upsert wait 380.8 s inline against 0.55 s in the background. |
+| 2026-12-08 | `scripts/run.sh` tested with and without Docker (service, smoke test with an API key, benchmark, full build and tests). The Linux run found a background-merge bug: a record written again during a merge was bound to its old row. Merge commits now move a record only from the exact copied row (`RecordMove`); regression test added (lesson L26). |

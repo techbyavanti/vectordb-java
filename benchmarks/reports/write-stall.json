@@ -1,0 +1,43 @@
+{
+  "title" : "Write stalls: compactions inline and in the background",
+  "generated" : "2026-12-08T06:43:34.575457Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 12288,
+    "jvm_args" : [ "-Xmx12g", "--enable-native-access=ALL-UNNAMED" ]
+  },
+  "params" : {
+    "dataset" : "sift-128-euclidean",
+    "batch" : 1000,
+    "memtable limit" : 10000,
+    "HNSW" : "M 16, efConstruction 100, minRows 20000",
+    "efSearch for recall" : 80
+  },
+  "results" : [ {
+    "dataset" : "sift-128-euclidean",
+    "compaction" : "BACKGROUND",
+    "batches" : 1000,
+    "upsert p50 ms" : 19.496208,
+    "upsert p99 ms" : 113.076833,
+    "upsert max ms" : 552.102833,
+    "write s" : 29.867079,
+    "total s" : 601.55058825,
+    "recall@10 (ties)" : 0.9847999999999982,
+    "search p50 ms" : 4.730833
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "compaction" : "INLINE",
+    "batches" : 1000,
+    "upsert p50 ms" : 17.7845,
+    "upsert p99 ms" : 18792.675458,
+    "upsert max ms" : 380831.459958,
+    "write s" : 628.392610459,
+    "total s" : 628.409873542,
+    "recall@10 (ties)" : 0.9847999999999982,
+    "search p50 ms" : 4.764
+  } ],
+  "notes" : [ "upsert ms: the time of each upsert call of 1,000 records. A flush, and with INLINE the compactions and graph builds it makes due, run inside that call.", "write s: until the last upsert returns. total s: also the final flush and compact(), which waits for background merges, so both modes end with the same kind of layout." ]
+}

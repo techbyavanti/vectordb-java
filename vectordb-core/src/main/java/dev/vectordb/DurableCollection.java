@@ -1138,7 +1138,8 @@ public final class DurableCollection implements Closeable {
     FileSync.forceDirectory(dir);
 
     Manifest previous = manifest;
-    manifest = store.commit(new Manifest.Commit(added, selected, List.of(), out.locations(), 0));
+    manifest =
+        store.commit(new Manifest.Commit(added, selected, List.of(), List.of(), out.moves(), 0));
     faults.at(CrashPoint.AFTER_COMPACTION_COMMIT);
 
     // Committed. Publish the new segment list, then retire the inputs.
@@ -1288,6 +1289,16 @@ public final class DurableCollection implements Closeable {
       if (!Float.isFinite(x)) {
         throw new IllegalArgumentException(what + " contains NaN or infinity");
       }
+    }
+  }
+
+  /** The records-table row of {@code id}. For tests. */
+  Optional<RecordStore.StoredRecord> storedRecord(String id) throws IOException {
+    writer.lock();
+    try {
+      return store.get(id);
+    } finally {
+      writer.unlock();
     }
   }
 

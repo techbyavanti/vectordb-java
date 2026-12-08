@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Changed
+
+- Compactions run in the background by default (`Compaction.BACKGROUND`): writes go on while a merge builds its graph. On SIFT-1M the longest upsert wait fell from 380.8 s to 0.55 s. `Compaction.INLINE` keeps the old behavior.
+
+### Added
+
+- `scripts/run.sh` for build, test, the service, benchmarks, and datasets, with or without Docker; `docs/runbook.md`.
+
 ## [0.3.0] - 2026-12-08
 
 The first release. It contains Phases 0 to 3 of `docs/plan.md`.

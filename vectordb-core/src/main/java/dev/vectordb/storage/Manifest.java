@@ -65,15 +65,31 @@ public record Manifest(
   }
 
   /**
+   * A record row that a compaction copied: the record moves from its input row to its new row, but
+   * only when the records table still points to that input row (ADR-0001 decision 10). A record
+   * that was written again while the merge ran keeps its newer location.
+   */
+  public record RecordMove(String id, long fromSegment, int fromRow, long toSegment, int toRow) {
+    public RecordMove {
+      Objects.requireNonNull(id, "id");
+      if (fromRow < 0 || toRow < 0) {
+        throw new IllegalArgumentException("row < 0 for id " + id);
+      }
+    }
+  }
+
+  /**
    * One flush or compaction. All parts are applied in one transaction, or none.
    *
-   * <p>A location applies only when the record table still holds that version of the record. A
-   * newer upsert or a delete after the flush started keeps its own state.
+   * <p>A location applies only when the record table still holds that version of the record, and a
+   * move only when the record still points to the copied input row. A newer upsert or a delete
+   * after the flush or the merge started keeps its own state.
    *
    * @param addedSegments new segments; their files and the directory are already forced
    * @param removedSegments segments that a compaction replaced
    * @param deleteGenerations new deleted-rows generations for segments that stay
-   * @param locations the record versions that now live in a segment
+   * @param locations the record versions that now live in a segment (a flush)
+   * @param moves records that a compaction copied from a removed segment to a new one
    * @param flushedSequence the new flushed sequence number; a lower value does not change it
    */
   public record Commit(
@@ -81,15 +97,28 @@ public record Manifest(
       List<Long> removedSegments,
       List<DeleteGeneration> deleteGenerations,
       List<RecordLocation> locations,
+      List<RecordMove> moves,
       long flushedSequence) {
     public Commit {
       addedSegments = List.copyOf(addedSegments);
       removedSegments = List.copyOf(removedSegments);
       deleteGenerations = List.copyOf(deleteGenerations);
       locations = List.copyOf(locations);
+      moves = List.copyOf(moves);
       if (flushedSequence < 0) {
         throw new IllegalArgumentException("flushedSequence < 0");
       }
+    }
+
+    /** A commit without record moves. */
+    public Commit(
+        List<SegmentEntry> addedSegments,
+        List<Long> removedSegments,
+        List<DeleteGeneration> deleteGenerations,
+        List<RecordLocation> locations,
+        long flushedSequence) {
+      this(
+          addedSegments, removedSegments, deleteGenerations, locations, List.of(), flushedSequence);
     }
   }
 

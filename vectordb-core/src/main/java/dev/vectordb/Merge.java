@@ -6,6 +6,7 @@ import dev.vectordb.storage.Segment;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
@@ -33,9 +34,7 @@ final class Merge {
   /** The output of {@link #run}. */
   @SuppressWarnings("ArrayRecordComponent") // internal; the maps are read once, at the commit
   record Output(
-      Manifest.@Nullable SegmentEntry entry,
-      List<Manifest.RecordLocation> locations,
-      int[][] rowMaps) {}
+      Manifest.@Nullable SegmentEntry entry, List<Manifest.RecordMove> moves, int[][] rowMaps) {}
 
   private final long segmentId;
   private final List<SegmentView> inputs;
@@ -77,6 +76,7 @@ final class Merge {
       throws IOException {
     try {
       NewSegment segment = new NewSegment(segmentId, dim, rows);
+      List<Manifest.RecordMove> moves = new ArrayList<>(rows);
       int[][] maps = new int[inputs.size()][];
       for (int i = 0; i < inputs.size(); i++) {
         SegmentView v = inputs.get(i);
@@ -88,15 +88,17 @@ final class Merge {
             throw new CancellationException("merge into segment " + segmentId + " cancelled");
           }
           if (!v.deleted().isDeleted(r)) {
+            String id = seg.recordId(r);
             map[r] = segment.rows();
-            segment.add(seg.recordId(r), seg.sequence(r), seg.vector(r), seg.metadataBytes(r));
+            moves.add(new Manifest.RecordMove(id, v.id(), r, segmentId, map[r]));
+            segment.add(id, seg.sequence(r), seg.vector(r), seg.metadataBytes(r));
           }
         }
         maps[i] = map;
       }
       Manifest.SegmentEntry entry =
           rows > 0 ? segment.write(dir, options, metric, cancelled) : null;
-      return new Output(entry, segment.locations(), maps);
+      return new Output(entry, moves, maps);
     } catch (IOException | RuntimeException e) {
       try {
         Files.deleteIfExists(dir.resolve(Segment.fileName(segmentId)));
