@@ -178,20 +178,20 @@ Acceptance (each measured against the v0.3.0 behavior in the same run, lesson L2
 
 ### Phase 5: Web UI (after Phase 4)
 
-Status: planned. Requested by the owner on 2026-12-08: a simple React UI to try the search, load different collections, search them, and do all operations, similar to the Elasticsearch tools.
+Status: done (2026-12-08). Requested by the owner on 2026-12-08: a simple React UI to try the search, load different collections, search them, and do all operations, similar to the Elasticsearch tools. ADR-0011 compares the Qdrant web UI, elasticvue, and the Kibana Console. `vectordb-ui/` (React 19, Vite 8, TypeScript; `react` and `react-dom` are the only runtime dependencies) is served by `vectordb-server` at `/ui/` from `vectordb.ui-dir`, on the same origin as the API, so no CORS settings are needed. All seven items are done. A headless Chrome run on 2026-12-08, with an API key, did these steps: create a collection, upload BEIR SciFact (5,183 records with 768-d vectors, `scripts/datasets/beir_to_jsonl.py`) through the Load page, keyword search, "more like this" (the clicked record came first with score 1.0000), hybrid search, a bad filter (message shown), a record with its vector, a console request, and the Service page; no horizontal scroll at 390 px. Tests: 15 Vitest tests for the parsing and batching logic, and `WebUiTest` for the open UI path, the redirect, and `/actuator/info`. CI has a `ui` job, and the Docker job checks `/ui/`.
 
-Work items (to refine when the phase starts; compare open-source UIs first, for example Kibana Dev Tools, elasticvue, and the Qdrant web UI, and record the comparison in a new ADR):
+Work items:
 1. **Collections:** list, create (dimension, metric, storage), describe (settings, record count), delete with a confirmation.
 2. **Load data:** upload records as JSON Lines (ID, vector, metadata, text) in batches, with progress; load a prepared dataset (for example BEIR SciFact with its embeddings).
 3. **Search:** vector, keyword, and hybrid modes; `k`; a filter editor in the ADR-0009 syntax; fusion settings; results with scores and metadata. "More like this": search with the vector of a result.
 4. **Records:** get by ID, view the vector, metadata, and text; delete.
 5. **Maintenance:** flush and compact; health and settings of the service.
 6. **Request console:** send any API request and see the JSON response, as in Kibana Dev Tools.
-7. **Delivery:** a React app (Vite, TypeScript) in its own module, served by `vectordb-server` or by its own container in the compose file; it sends the API key.
+7. **Delivery:** a React app (Vite, TypeScript) in `vectordb-ui/`, served by `vectordb-server` at `/ui/`; `scripts/run.sh start` builds it when npm is present, and the Docker image builds it in a Node stage. It sends the API key.
 
-Open questions:
-- Text-only vector search needs an embedding model on the server or in the UI. Without one, the UI offers keyword search, "more like this", and pasted vectors.
-- Same origin (served by the server) or CORS settings for a separate container.
+Decisions (ADR-0011):
+- No embedding model: text search uses keyword mode; vector search uses "more like this" or a pasted vector. `scripts/datasets/beir_to_jsonl.py` also writes each BEIR query with its vector.
+- Same origin: the service serves the UI files; the API key stays in `sessionStorage` and is sent with each `/v1` request.
 
 ## 5. Build and CI
 
@@ -223,6 +223,7 @@ Open questions:
 | ADR-0008 | Code standards and static analysis | Accepted |
 | ADR-0009 | HTTP API of the service: resources, filters, Problem Details, API key, limits, Spring Boot 4.2 | Accepted |
 | ADR-0010 | Scan kernels: integer int8 products, optional Vector API path selected at run time | Accepted |
+| ADR-0011 | Web UI: React app served by the service at `/ui/`, same origin, API key in `sessionStorage` | Accepted |
 
 ## 8. Proposals (review of 2026-12-04)
 
@@ -293,3 +294,4 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-08 | Phase 4 item 3 done: background indexing of plain segments; default `minRows` 5,000 (was 20,000), chosen from a three-layout run. SIFT-1M `efSearch` 40: 1.86 to 0.71 ms at recall 0.961; FiQA-768: 12.9 times faster than exact at recall 0.977 (lesson L28). |
 | 2026-12-08 | Phase 4 item 4 done, so Phase 4 is done: scan kernels (ADR-0010), Vector API through `--add-modules jdk.incubator.vector` in scripts, Docker, benchmarks, and tests; a round-robin scan report (`ScanKernelReport`), because machine load changed during a JMH run (lessons L29, L30). |
 | 2026-12-08 | `v0.4.0` released (tag and GitHub release with the server JAR), as the owner asked; version `0.5.0-SNAPSHOT`. Next: Phase 5 (web UI). |
+| 2026-12-08 | Phase 5 done: web UI (ADR-0011), `vectordb.ui-dir`, service settings in `/actuator/info`, `scripts/run.sh ui` and `ui-dev`, BEIR-to-JSON-Lines script, CI `ui` job; tested end to end in headless Chrome. |

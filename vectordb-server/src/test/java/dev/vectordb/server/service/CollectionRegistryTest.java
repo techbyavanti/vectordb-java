@@ -23,7 +23,8 @@ class CollectionRegistryTest {
         dataDir,
         Durability.REQUEST,
         new VectordbProperties.Security(null),
-        new VectordbProperties.Limits(1 << 20, 1000, 1000));
+        new VectordbProperties.Limits(1 << 20, 1000, 1000),
+        null);
   }
 
   @Test

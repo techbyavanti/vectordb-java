@@ -15,6 +15,7 @@ import org.springframework.validation.annotation.Validated;
  *
  * @param dataDir the directory that holds one directory per collection
  * @param durability when a write is forced to disk, for every collection (ADR-0001)
+ * @param uiDir the folder of the built web UI, served at {@code /ui/} (ADR-0011); absent: no UI
  */
 @Validated
 @ConfigurationProperties("vectordb")
@@ -22,7 +23,8 @@ public record VectordbProperties(
     @NotNull Path dataDir,
     @DefaultValue("REQUEST") Durability durability,
     @Valid @DefaultValue Security security,
-    @Valid @DefaultValue Limits limits) {
+    @Valid @DefaultValue Limits limits,
+    @Nullable Path uiDir) {
 
   /**
    * Authentication settings.

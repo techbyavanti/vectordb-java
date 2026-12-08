@@ -7,6 +7,7 @@ How to build, run, check, and measure vectordb. Every task uses `scripts/run.sh`
 | Task | Without Docker | With Docker |
 |---|---|---|
 | Build, test, service | JDK 25 or later, Maven 3.9 or later | Docker with Compose v2 |
+| Web UI | Node.js 24 or later with npm (without it, the service runs without the UI) | Included in the image |
 | Datasets and embeddings | [uv](https://github.com/astral-sh/uv) (it installs Python 3.12) | Not available: run them locally |
 | Benchmarks | JDK 25 and up to 12 GB of memory | Docker with up to 12 GB of memory |
 
@@ -45,16 +46,33 @@ Settings (environment variables):
 | `VECTORDB_LIMITS_MAX_REQUEST_BYTES` | 33554432 | Largest request body (32 MiB) |
 | `VECTORDB_LIMITS_MAX_BATCH` | 1000 | Most records per upsert and IDs per delete |
 | `VECTORDB_LIMITS_MAX_K` | 1000 | Largest `k` of a search |
+| `VECTORDB_UI_DIR` | empty (`scripts/run.sh` sets `vectordb-ui/dist`) | Folder of the built web UI, served at `/ui/` (ADR-0011). Empty: no UI |
 
 All settings, with their defaults, are in `vectordb-server/src/main/resources/application.yml`. The API is in `docs/adr/0009-http-api.md`; the running service serves it at `/swagger-ui.html`.
 
-## 4. Data and backups
+## 4. Web UI
+
+Open `http://localhost:8080/ui/`. When the service has an API key, type it at the top right; the UI keeps it until the tab closes.
+
+```bash
+scripts/run.sh ui                 # build the UI into vectordb-ui/dist (start does this when npm is present)
+scripts/run.sh ui-dev             # live reload on http://localhost:5173/ui/ against a running service
+cd vectordb-ui && npm test        # unit tests
+```
+
+To try search on real data, load BEIR SciFact through the Load page:
+
+1. `scripts/run.sh data scifact` and `scripts/run.sh embed scifact` (once; the embeddings take some minutes).
+2. `python3 -I scripts/datasets/beir_to_jsonl.py scifact`: writes `data/beir/scifact/scifact-records.jsonl` (5,183 records) and `scifact-queries.jsonl` (queries with vectors, to paste into vector search).
+3. In the UI: create a collection `scifact` with dim 768 and metric cosine, then upload `scifact-records.jsonl` on the Load page.
+
+## 5. Data and backups
 
 - One directory per collection holds all its files. Only one service process may use a data directory.
 - To back up: stop the service, copy the data directory (or the Docker volume), then start the service again.
 - To delete all Docker data: `docker compose down -v`. This cannot be undone.
 
-## 5. Problems
+## 6. Problems
 
 | Symptom | Cause and action |
 |---|---|
@@ -67,8 +85,10 @@ All settings, with their defaults, are in `vectordb-server/src/main/resources/ap
 | `WARNING: Using incubator modules: jdk.incubator.vector` | Expected. The flag `--add-modules jdk.incubator.vector` turns on the fast scoring loops (ADR-0010). |
 | Log: `Vector API not readable; scalar scoring loops in use` | The JVM started without `--add-modules jdk.incubator.vector`. Search works, but scans are slower (up to 3.6 times for float32). Add the flag. |
 | The service does not become ready | Read `target/server.log` (or `scripts/run.sh logs --docker`). |
+| Start fails: `vectordb.ui-dir has no index.html` | The UI folder is not built. Run `scripts/run.sh ui`, or unset `VECTORDB_UI_DIR`. |
+| `/ui/` gives 404 | The service started without a UI folder (npm was not found). Install Node.js 24, run `scripts/run.sh ui`, and start again. |
 
-## 6. Datasets and benchmarks
+## 7. Datasets and benchmarks
 
 ```bash
 scripts/run.sh data                                  # SIFT-1M, GloVe-100, BEIR SciFact into data/

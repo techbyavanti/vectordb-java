@@ -57,7 +57,7 @@ Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.
 
 ### Authentication
 
-- When `vectordb.security.api-key` is set (from an environment variable), every `/v1/**` request needs the header `X-API-Key` with that value; else 401 as Problem Details. The key is compared with `MessageDigest.isEqual`, in constant time. Health and the OpenAPI pages need no key.
+- When `vectordb.security.api-key` is set (from an environment variable), every `/v1/**` request needs the header `X-API-Key` with that value; else 401 as Problem Details. The key is compared with `MessageDigest.isEqual`, in constant time. Health, `/actuator/info`, the OpenAPI pages, and the web UI files at `/ui/` (ADR-0011) need no key.
 - When no key is set, the service accepts requests without a key and logs a warning at start. This is for local use only.
 
 ### Limits
@@ -66,6 +66,7 @@ Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.
 - Records per upsert and IDs per delete: at most `vectordb.limits.max-batch` (default 1,000).
 - `k`: at most `vectordb.limits.max-k` (default 1,000).
 - Collections: the data directory holds one directory per collection. All collections found at start are opened.
+- `/actuator/info` shows the version, the durability mode, whether a key is required, whether the web UI is served, and the three limits (ADR-0011), so that clients can size their batches. It never shows the key.
 
 ### Stack
 

@@ -1,6 +1,14 @@
 # syntax=docker/dockerfile:1
-# vectordb HTTP service (ADR-0009). Multi-stage: build with Maven, run on a JRE as a non-root user.
-# Build: docker build -t vectordb-server .     Run: docker compose up
+# vectordb HTTP service (ADR-0009) with the web UI (ADR-0011). Multi-stage: build the UI with Node
+# and the service with Maven, run on a JRE as a non-root user.
+# Build: docker build -t vectordb-server .     Run: docker compose up     UI: http://localhost:8080/ui/
+
+FROM node:24-bookworm-slim AS ui
+WORKDIR /ui
+COPY vectordb-ui/package.json vectordb-ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY vectordb-ui/ ./
+RUN npm run build
 
 FROM maven:3.9-eclipse-temurin-25 AS build
 WORKDIR /src
@@ -25,8 +33,10 @@ RUN groupadd --system vectordb \
     && mkdir -p /var/lib/vectordb /opt/vectordb \
     && chown vectordb:vectordb /var/lib/vectordb
 COPY --from=build /src/vectordb-server/target/vectordb-server-*.jar /opt/vectordb/vectordb-server.jar
+COPY --from=ui /ui/dist /opt/vectordb/ui
 USER vectordb
 ENV VECTORDB_DATA_DIR=/var/lib/vectordb
+ENV VECTORDB_UI_DIR=/opt/vectordb/ui
 VOLUME /var/lib/vectordb
 EXPOSE 8080
 # The JRE image has no curl or wget; bash sends one HTTP request over /dev/tcp.

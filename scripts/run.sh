@@ -7,7 +7,9 @@
 #   build                 Compile, test, and check everything (mvn -B verify).
 #   package               Build the JARs without tests.
 #   test                  Full build plus the JDK-only checks (scripts/test.sh).
-#   start                 Start the service in the background (http://localhost:$PORT).
+#   start                 Start the service in the background (http://localhost:$PORT, web UI at /ui/).
+#   ui                    Build the web UI (vectordb-ui, needs npm); start serves it.
+#   ui-dev                Run the web UI with live reload on port 5173 against a running service.
 #   stop                  Stop the service (graceful: every collection is flushed).
 #   status                Show whether the service is ready.
 #   logs                  Follow the service log.
@@ -17,7 +19,8 @@
 #   embed [sets...]       Embed BEIR sets with BGE-base (default: scifact nfcorpus fiqa hybrid-smoke).
 #
 # --docker runs the command in Docker: build, package, and test in a Maven container; start, stop,
-# status, and logs with docker compose; bench in a JDK container. data and embed run locally only.
+# status, and logs with docker compose (the image contains the web UI); bench in a JDK container.
+# data, embed, ui, and ui-dev run locally only.
 #
 # Environment: PORT (8080), VECTORDB_DATA_DIR (./data/collections, without Docker),
 # VECTORDB_API_KEY (empty: no authentication), HEAP (heap of bench reports, 10g).
@@ -49,6 +52,28 @@ maven() {
 
 need_jar() { [ -f "$1" ] || maven -q package -DskipTests; }
 
+UI_DIR="vectordb-ui/dist"
+
+cmd_ui() {
+  [ "$DOCKER" = 0 ] || die "ui runs locally only; the Docker image builds the UI itself"
+  command -v npm >/dev/null || die "npm not found: install Node.js 24 or later to build the web UI"
+  (cd vectordb-ui && npm ci --no-audit --no-fund && npm run build)
+  echo "ok: web UI built in ${UI_DIR}"
+}
+
+cmd_ui_dev() {
+  [ "$DOCKER" = 0 ] || die "ui-dev runs locally only"
+  command -v npm >/dev/null || die "npm not found: install Node.js 24 or later"
+  ready || die "no service at $(url); run: scripts/run.sh start"
+  (cd vectordb-ui && npm ci --no-audit --no-fund && VECTORDB_URL="$(url)" npm run dev)
+}
+
+# Arguments that make the service serve the web UI, when it is built (or can be built).
+ui_args() {
+  if [ ! -f "${UI_DIR}/index.html" ] && command -v npm >/dev/null; then cmd_ui >&2; fi
+  if [ -f "${UI_DIR}/index.html" ]; then echo "--vectordb.ui-dir=${UI_DIR}"; fi
+}
+
 url() { echo "http://localhost:${PORT}"; }
 
 ready() { curl -fsS "$(url)/actuator/health/readiness" >/dev/null 2>&1; }
@@ -60,13 +85,15 @@ cmd_start() {
     if ready; then die "a service already answers on port ${PORT}"; fi
     need_jar "$SERVER_JAR"
     mkdir -p target
-    nohup java "${JVM_FLAGS[@]}" -jar "$SERVER_JAR" --server.port="$PORT" \
+    local ui
+    ui="$(ui_args)"
+    nohup java "${JVM_FLAGS[@]}" -jar "$SERVER_JAR" --server.port="$PORT" ${ui} \
       >"$LOG_FILE" 2>&1 &
     echo $! >"$PID_FILE"
     for _ in $(seq 1 60); do ready && break; sleep 1; done
     ready || die "the service did not become ready; see ${LOG_FILE}"
   fi
-  echo "ok: service ready at $(url)"
+  echo "ok: service ready at $(url) (web UI: $(url)/ui/)"
 }
 
 cmd_stop() {
@@ -145,7 +172,7 @@ cmd_embed() {
   echo "ok: embeddings in data/beir/<set>/emb-bge-base-en-v1.5"
 }
 
-[ $# -ge 1 ] || { sed -n '2,24p' "$0"; exit 1; }
+[ $# -ge 1 ] || { sed -n '2,26p' "$0"; exit 1; }
 command="$1"; shift
 DOCKER=0
 args=()
@@ -171,9 +198,11 @@ case "$command" in
   status) cmd_status ;;
   logs) cmd_logs ;;
   smoke) cmd_smoke ;;
+  ui) cmd_ui ;;
+  ui-dev) cmd_ui_dev ;;
   bench) cmd_bench "$@" ;;
   data) cmd_data "$@" ;;
   embed) cmd_embed "$@" ;;
-  -h | --help | help) sed -n '2,24p' "$0" ;;
+  -h | --help | help) sed -n '2,26p' "$0" ;;
   *) die "unknown command: $command (run: scripts/run.sh help)" ;;
 esac

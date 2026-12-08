@@ -82,3 +82,4 @@ Do not write an unfamiliar feature from scratch. First, search GitHub for open-s
 - Target: Java 25 (LTS). Full build: `mvn -B verify`. JDK-only checks: `./scripts/test.sh`.
 - `scripts/run.sh` runs the common tasks (build, test, start, stop, smoke, bench, data, embed), with `--docker` or without it. `docs/runbook.md` explains them. Keep the README short: details go to the runbook, the plan, or an ADR.
 - Datasets: `scripts/run.sh data` (into `data/`, git-ignored).
+- Web UI (`vectordb-ui/`, ADR-0011): `cd vectordb-ui && npm test && npm run build` before you finish a UI change. The rules are in `docs/engineering-standards.md` section 5.

@@ -109,3 +109,14 @@ The build must have zero compiler, Error Prone, and Maven warnings. The compiler
 10. **Logging.** Use SLF4J. Use structured logs (`logging.structured.format.console`). Do not log record contents or API keys.
 11. **Tests.** Use `@WebMvcTest` with `MockMvc` for controllers. Use `@SpringBootTest` only for end-to-end tests.
 12. **Threads.** Measure virtual threads (`spring.threads.virtual.enabled`) in the load test before you enable them.
+
+## 5. Web UI rules (Phase 5, ADR-0011)
+
+1. **Language.** TypeScript in strict mode (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`). `npm run build` type-checks first and fails on any error.
+2. **Dependencies.** Only `react` and `react-dom` at run time. Pin exact versions, at least two weeks old, and commit `package-lock.json`. Add a dependency only after you compare the alternatives in an ADR.
+3. **Structure.** API calls only in `src/api/client.ts`. Pure logic (parsing, batching, request syntax) in `src/lib/`, with Vitest tests. Pages get their data through `PageProps`.
+4. **Open-closed.** A new page, search mode, or fusion setting is one entry in a table (`PAGES`, `MODES`, `FUSION_FIELDS`), not a new `if` chain.
+5. **Storage.** The API key lives only in `sessionStorage`. Guard every storage access with `try`/`catch`; the UI must work when storage is blocked. Never write the key to the console history or to logs.
+6. **Errors.** Show the `code`, `detail`, and field errors of the Problem Details response to the user.
+7. **Layout.** Color tokens for light and dark themes; no horizontal page scroll at phone width (390 px).
+8. **Checks.** `npm test` and `npm run build` pass before a change is done; the CI job `ui` runs both.

@@ -15,9 +15,9 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 
 /**
- * Security of the API (ADR-0009): a stateless API-key check on {@code /v1/**}; health, info, and
- * the OpenAPI pages are open. Without a configured key, every request is allowed and a warning is
- * logged.
+ * Security of the API (ADR-0009): a stateless API-key check on {@code /v1/**}; health, info, the
+ * OpenAPI pages, and the web UI files (ADR-0011; they hold no data) are open. Without a configured
+ * key, every request is allowed and a warning is logged.
  */
 @Configuration
 public class SecurityConfig {
@@ -25,7 +25,13 @@ public class SecurityConfig {
   private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
   private static final String[] OPEN_PATHS = {
-    "/actuator/health/**", "/actuator/info", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html"
+    "/actuator/health/**",
+    "/actuator/info",
+    "/v3/api-docs/**",
+    "/swagger-ui/**",
+    "/swagger-ui.html",
+    WebUiConfig.PATH,
+    WebUiConfig.PATH + "/**"
   };
 
   @Bean

@@ -9,12 +9,12 @@ Latest release: [v0.4.0](https://github.com/techbyavanti/vectordb-java/releases/
 With Docker:
 
 ```bash
-scripts/run.sh start --docker     # service at http://localhost:8080
+scripts/run.sh start --docker     # service at http://localhost:8080, web UI at /ui/
 scripts/run.sh smoke              # create a collection, write, search
 scripts/run.sh stop --docker
 ```
 
-Without Docker (JDK 25 and Maven 3.9):
+Without Docker (JDK 25 and Maven 3.9; Node.js 24 for the web UI):
 
 ```bash
 scripts/run.sh start
@@ -33,7 +33,7 @@ curl localhost:8080/v1/collections/docs/search -H 'Content-Type: application/jso
      -d '{"mode": "hybrid", "vector": [1, 0, 0], "text": "apple", "k": 5, "filter": {"year": {"$gte": 2020}}}'
 ```
 
-API documentation: `http://localhost:8080/swagger-ui.html`.
+Web UI: `http://localhost:8080/ui/`. API documentation: `http://localhost:8080/swagger-ui.html`.
 
 ## Modules
 
@@ -41,6 +41,7 @@ API documentation: `http://localhost:8080/swagger-ui.html`.
 |---|---|
 | `vectordb-core` | The database library |
 | `vectordb-server` | The HTTP service (Spring Boot) |
+| `vectordb-ui` | The web UI (React, TypeScript) |
 | `vectordb-eval` | Dataset loaders and ranking metrics |
 | `vectordb-bench` | Benchmarks and reports |
 

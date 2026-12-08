@@ -7,3 +7,5 @@ scripts
 **/target
 *.md
 !README.md
+**/node_modules
+vectordb-ui/dist

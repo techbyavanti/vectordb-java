@@ -64,11 +64,13 @@
         <artifactId>spring-boot-maven-plugin</artifactId>
         <configuration>
           <!-- The SQLite driver loads a native library (ADR-0007, ADR-0009). -->
-          <jvmArguments>--enable-native-access=ALL-UNNAMED</jvmArguments>
+          <jvmArguments>--enable-native-access=ALL-UNNAMED --add-modules jdk.incubator.vector</jvmArguments>
         </configuration>
         <executions>
           <execution>
             <goals>
+              <!-- build-info: the version in /actuator/info (ADR-0011). -->
+              <goal>build-info</goal>
               <goal>repackage</goal>
             </goals>
           </execution>

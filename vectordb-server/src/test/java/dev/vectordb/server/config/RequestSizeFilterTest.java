@@ -19,7 +19,8 @@ class RequestSizeFilterTest {
             Path.of("unused"),
             Durability.REQUEST,
             new VectordbProperties.Security(null),
-            new VectordbProperties.Limits(10, 1000, 1000));
+            new VectordbProperties.Limits(10, 1000, 1000),
+            null);
     RequestSizeFilter filter = new RequestSizeFilter(props, mock(ProblemResponses.class));
     MockHttpServletRequest chunked =
         new MockHttpServletRequest("POST", "/v1/collections/c/search") {
