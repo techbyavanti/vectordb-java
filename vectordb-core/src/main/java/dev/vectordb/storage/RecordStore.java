@@ -53,7 +53,7 @@ import org.jspecify.annotations.Nullable;
 public final class RecordStore implements Closeable {
 
   /** Schema version written to {@code PRAGMA user_version}. */
-  public static final int SCHEMA_VERSION = 1;
+  public static final int SCHEMA_VERSION = 2;
 
   /** Where a flushed record version is. */
   public record Location(long segment, int row) {}
@@ -111,6 +111,38 @@ public final class RecordStore implements Closeable {
                 del_gen INTEGER NOT NULL CHECK (del_gen >= 0),
                 del_rows INTEGER NOT NULL CHECK (del_rows BETWEEN 0 AND rows)
               )
+              """),
+          // Version 2: keyword index (ADR-0006). A contentless-delete FTS5 table keyed by
+          // records.key; triggers keep it in step in the same transaction. A delete sets text to
+          // NULL, so exactly the rows with text are indexed, and BM25 counts only those.
+          List.of(
+              """
+              CREATE VIRTUAL TABLE records_fts USING fts5(
+                text, content='', contentless_delete=1,
+                tokenize='unicode61 remove_diacritics 2')
+              """,
+              """
+              CREATE TRIGGER records_fts_insert AFTER INSERT ON records
+              WHEN new.text IS NOT NULL BEGIN
+                INSERT INTO records_fts (rowid, text) VALUES (new.key, new.text);
+              END
+              """,
+              """
+              CREATE TRIGGER records_fts_update AFTER UPDATE OF text ON records BEGIN
+                DELETE FROM records_fts WHERE rowid = old.key AND old.text IS NOT NULL;
+                INSERT INTO records_fts (rowid, text)
+                  SELECT new.key, new.text WHERE new.text IS NOT NULL;
+              END
+              """,
+              """
+              CREATE TRIGGER records_fts_delete AFTER DELETE ON records
+              WHEN old.text IS NOT NULL BEGIN
+                DELETE FROM records_fts WHERE rowid = old.key;
+              END
+              """,
+              """
+              INSERT INTO records_fts (rowid, text)
+                SELECT key, text FROM records WHERE text IS NOT NULL
               """));
 
   private static final String UPSERT =
@@ -133,6 +165,13 @@ public final class RecordStore implements Closeable {
       "SELECT seq, metadata, text, segment, seg_row, seg_seq FROM records"
           + " WHERE id = ? AND deleted = 0";
 
+  private static final String KEYWORD =
+      """
+      SELECT r.id, -bm25(records_fts), r.metadata FROM records_fts
+      JOIN records r ON r.key = records_fts.rowid
+      WHERE records_fts MATCH ? ORDER BY bm25(records_fts)
+      """;
+
   private static final String STALE_ROW =
       "SELECT segment, seg_row FROM records WHERE id = ? AND seg_seq < seq";
 
@@ -141,6 +180,7 @@ public final class RecordStore implements Closeable {
   private final PreparedStatement delete;
   private final PreparedStatement get;
   private final PreparedStatement staleRow;
+  private final PreparedStatement keyword;
 
   private RecordStore(Connection connection) throws SQLException {
     this.connection = connection;
@@ -148,6 +188,7 @@ public final class RecordStore implements Closeable {
     this.delete = connection.prepareStatement(DELETE);
     this.get = connection.prepareStatement(GET);
     this.staleRow = connection.prepareStatement(STALE_ROW);
+    this.keyword = connection.prepareStatement(KEYWORD);
   }
 
   /**
@@ -446,6 +487,77 @@ public final class RecordStore implements Closeable {
     return Long.parseLong(queryOne("SELECT count(*) FROM records WHERE deleted = 0"));
   }
 
+  /** Tests the metadata encoding of a record ({@link MetadataCodec}). */
+  @FunctionalInterface
+  public interface MetadataFilter {
+    boolean test(byte[] metadata) throws IOException;
+  }
+
+  /**
+   * A keyword hit.
+   *
+   * @param score FTS5 {@code bm25()} negated, so higher is better
+   */
+  @SuppressWarnings("ArrayRecordComponent") // internal; the encoding is decoded once
+  public record KeywordHit(String id, double score, byte[] metadata) {}
+
+  /**
+   * Keyword search (ADR-0006): records whose text matches any term of {@code query}, best BM25
+   * score first. {@code accept} sees the metadata encoding of each match in rank order; the search
+   * stops after {@code k} accepted matches.
+   *
+   * @param query free text; each term is matched literally (FTS5 operators are not parsed)
+   */
+  public List<KeywordHit> keyword(String query, int k, MetadataFilter accept) throws IOException {
+    String match = KeywordQuery.toFts5(query);
+    List<KeywordHit> hits = new ArrayList<>();
+    if (match.isEmpty() || k < 1) {
+      return hits;
+    }
+    try {
+      keyword.setString(1, match);
+      try (ResultSet rs = keyword.executeQuery()) {
+        while (hits.size() < k && rs.next()) {
+          byte[] meta = rs.getBytes(3);
+          if (accept.test(meta)) {
+            hits.add(new KeywordHit(rs.getString(1), rs.getDouble(2), meta));
+          }
+        }
+      }
+      connection.commit(); // ends the read transaction
+      return hits;
+    } catch (SQLException e) {
+      throw new IOException("keyword search failed", e);
+    }
+  }
+
+  /**
+   * Checks the keyword index: the FTS5 integrity check, and the indexed rows are exactly the
+   * records with text. For tests.
+   */
+  void checkKeywordIndex() throws IOException {
+    try (Statement st = connection.createStatement()) {
+      st.execute("INSERT INTO records_fts (records_fts) VALUES ('integrity-check')");
+      try (ResultSet rs =
+          st.executeQuery(
+              """
+              SELECT (SELECT count(*) FROM records_fts),
+                     (SELECT count(*) FROM records WHERE text IS NOT NULL),
+                     (SELECT count(*) FROM records_fts f JOIN records r ON r.key = f.rowid
+                       WHERE r.text IS NOT NULL)
+              """)) {
+        rs.next();
+        long indexed = rs.getLong(1);
+        if (indexed != rs.getLong(2) || indexed != rs.getLong(3)) {
+          throw new IOException("keyword index rows do not match the records with text");
+        }
+      }
+      connection.commit();
+    } catch (SQLException e) {
+      throw new IOException("keyword index check failed", e);
+    }
+  }
+
   /** Highest sequence number in the records table, or 0 when it is empty. */
   public long maxSequence() throws IOException {
     return Long.parseLong(queryOne("SELECT coalesce(max(seq), 0) FROM records"));
@@ -645,6 +757,7 @@ public final class RecordStore implements Closeable {
       delete.close();
       get.close();
       staleRow.close();
+      keyword.close();
       connection.rollback();
     } catch (SQLException e) {
       throw new IOException("cannot close the collection database", e);

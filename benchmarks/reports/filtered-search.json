@@ -1,0 +1,247 @@
+{
+  "title" : "Filtered search on HNSW segments",
+  "generated" : "2026-12-07T21:12:35.133279Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 10240,
+    "jvm_args" : [ "-Xmx10g", "--enable-native-access=ALL-UNNAMED" ]
+  },
+  "params" : {
+    "dataset" : "sift-128-euclidean",
+    "k" : 10,
+    "queries" : 300,
+    "warmup queries" : 50,
+    "efSearch" : 100,
+    "minRows (smallest graph segment)" : 20000,
+    "filter sample rows per segment" : 256
+  },
+  "results" : [ {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 1,
+    "strategy" : "AUTO",
+    "recall@10" : 1.0,
+    "p50 ms" : 72.573208,
+    "p95 ms" : 78.804625
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 1,
+    "strategy" : "EXACT",
+    "recall@10" : 1.0,
+    "p50 ms" : 72.6565,
+    "p95 ms" : 79.191542
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 1,
+    "strategy" : "IN_GRAPH",
+    "recall@10" : 1.0,
+    "p50 ms" : 117.873792,
+    "p95 ms" : 143.908792
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 1,
+    "strategy" : "POST_FILTER",
+    "recall@10" : 1.0,
+    "p50 ms" : 64.653208,
+    "p95 ms" : 75.533125
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 2,
+    "strategy" : "AUTO",
+    "recall@10" : 1.0,
+    "p50 ms" : 70.79775,
+    "p95 ms" : 76.333084
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 2,
+    "strategy" : "EXACT",
+    "recall@10" : 1.0,
+    "p50 ms" : 70.634375,
+    "p95 ms" : 72.784917
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 2,
+    "strategy" : "IN_GRAPH",
+    "recall@10" : 1.0,
+    "p50 ms" : 66.947166,
+    "p95 ms" : 93.017583
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 2,
+    "strategy" : "POST_FILTER",
+    "recall@10" : 0.9986666666666667,
+    "p50 ms" : 22.844834,
+    "p95 ms" : 62.213584
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 5,
+    "strategy" : "AUTO",
+    "recall@10" : 0.9993333333333333,
+    "p50 ms" : 35.6405,
+    "p95 ms" : 45.289166
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 5,
+    "strategy" : "EXACT",
+    "recall@10" : 1.0,
+    "p50 ms" : 69.410583,
+    "p95 ms" : 71.930875
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 5,
+    "strategy" : "IN_GRAPH",
+    "recall@10" : 0.9993333333333333,
+    "p50 ms" : 36.260917,
+    "p95 ms" : 45.19775
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 5,
+    "strategy" : "POST_FILTER",
+    "recall@10" : 0.9876666666666667,
+    "p50 ms" : 15.029084,
+    "p95 ms" : 59.928417
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 10,
+    "strategy" : "AUTO",
+    "recall@10" : 0.9996666666666667,
+    "p50 ms" : 22.711083,
+    "p95 ms" : 28.666541
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 10,
+    "strategy" : "EXACT",
+    "recall@10" : 1.0,
+    "p50 ms" : 68.563541,
+    "p95 ms" : 69.731458
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 10,
+    "strategy" : "IN_GRAPH",
+    "recall@10" : 0.9996666666666667,
+    "p50 ms" : 23.211416,
+    "p95 ms" : 29.3665
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 10,
+    "strategy" : "POST_FILTER",
+    "recall@10" : 0.9763333333333334,
+    "p50 ms" : 7.136666,
+    "p95 ms" : 54.222458
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 20,
+    "strategy" : "AUTO",
+    "recall@10" : 0.9986666666666667,
+    "p50 ms" : 15.056958,
+    "p95 ms" : 21.355333
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 20,
+    "strategy" : "EXACT",
+    "recall@10" : 1.0,
+    "p50 ms" : 68.5765,
+    "p95 ms" : 70.37925
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 20,
+    "strategy" : "IN_GRAPH",
+    "recall@10" : 0.9986666666666667,
+    "p50 ms" : 15.74275,
+    "p95 ms" : 21.450333
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 20,
+    "strategy" : "POST_FILTER",
+    "recall@10" : 0.9776666666666667,
+    "p50 ms" : 6.263791,
+    "p95 ms" : 49.94025
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 50,
+    "strategy" : "AUTO",
+    "recall@10" : 0.9956666666666667,
+    "p50 ms" : 9.318542,
+    "p95 ms" : 14.160333
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 50,
+    "strategy" : "EXACT",
+    "recall@10" : 1.0,
+    "p50 ms" : 68.350416,
+    "p95 ms" : 70.007875
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 50,
+    "strategy" : "IN_GRAPH",
+    "recall@10" : 0.9956666666666667,
+    "p50 ms" : 9.201083,
+    "p95 ms" : 13.176417
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 50,
+    "strategy" : "POST_FILTER",
+    "recall@10" : 0.9886666666666667,
+    "p50 ms" : 5.936,
+    "p95 ms" : 11.657958
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 90,
+    "strategy" : "AUTO",
+    "recall@10" : 0.993,
+    "p50 ms" : 7.2,
+    "p95 ms" : 10.280959
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 90,
+    "strategy" : "EXACT",
+    "recall@10" : 1.0,
+    "p50 ms" : 68.753333,
+    "p95 ms" : 76.777417
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 90,
+    "strategy" : "IN_GRAPH",
+    "recall@10" : 0.993,
+    "p50 ms" : 7.083208,
+    "p95 ms" : 9.046667
+  }, {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "filter keeps %" : 90,
+    "strategy" : "POST_FILTER",
+    "recall@10" : 0.9923333333333333,
+    "p50 ms" : 5.79975,
+    "p95 ms" : 7.138125
+  } ],
+  "notes" : [ "Metadata bucket = row % 100; the filter bucket < p keeps p% of the rows and does not depend on the vectors.", "Reference: exact filtered search on the same collection (graphs off), in this run. recall@k counts a hit when it is in the exact top k or its score is at least the exact k-th score (ties).", "Strategies apply to graph segments only; smaller segments and the memtable are always scanned exactly." ]
+}

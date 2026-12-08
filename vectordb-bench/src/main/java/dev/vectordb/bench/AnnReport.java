@@ -45,7 +45,8 @@ public final class AnnReport {
                 opt.getOrDefault("efc", Integer.toString(Hnsw.DEFAULT.efConstruction()))),
             Hnsw.DEFAULT.efSearch(),
             Integer.parseInt(
-                opt.getOrDefault("min-rows", Integer.toString(Hnsw.DEFAULT.minRows()))));
+                opt.getOrDefault("min-rows", Integer.toString(Hnsw.DEFAULT.minRows()))),
+            Hnsw.DEFAULT.filterStrategy());
     Path work = Path.of(opt.getOrDefault("work", "target/ann-work"));
     Path out = Path.of(opt.getOrDefault("out", "benchmarks/reports"));
     String reportName = opt.getOrDefault("name", "hnsw");

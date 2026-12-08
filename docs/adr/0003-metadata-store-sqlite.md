@@ -21,14 +21,14 @@ What this project takes from it: numbered schema migrations, sequence numbers as
 ## Decision
 
 1. **Driver:** `org.xerial:sqlite-jdbc`. The core code imports only `java.sql`; the driver is loaded through JDBC. A test checks that the driver has FTS5 with `bm25()` and the JSON functions.
-2. **One database file per collection:** `collection.db`. It holds the collection settings (dimension, metric, and storage are fixed, and an open with other values is refused; `wal_durability` records the durability of the last open, for recovery), the records table, the manifest tables `manifest` and `segments` (ADR-0001 decision 7), and, from Phase 2, the FTS5 index (ADR-0006).
+2. **One database file per collection:** `collection.db`. It holds the collection settings (dimension, metric, and storage are fixed, and an open with other values is refused; `wal_durability` records the durability of the last open, for recovery), the records table, the manifest tables `manifest` and `segments` (ADR-0001 decision 7), and the FTS5 keyword index `records_fts` with its triggers (ADR-0006).
 3. **Sync rule:** `journal_mode=WAL` and `fullfsync=ON`. On macOS, a plain `fsync` does not flush the drive cache; `fullfsync` makes SQLite use `F_FULLFSYNC`, as `FileChannel.force` already does (ADR-0001). It has no effect on Linux.
    - Commit points use `synchronous=FULL`: the schema migration, the settings, and the manifest transaction (ADR-0001 decision 7). Such a commit survives a power loss, and so does every earlier transaction, because the sync covers the whole SQLite WAL.
    - Records-table batches use `synchronous=NORMAL`: no sync of their own. A power loss can roll back the last ones, and the WAL replay at open writes them again (decision 6). The next commit point makes them durable, before the old WAL files are deleted.
    - SQLite refuses to change `synchronous` inside a transaction, so a commit point sets it with auto-commit on, before its transaction starts, and sets `NORMAL` again after the commit or the rollback. If that reset fails after a successful commit, the error says that the commit succeeded; it is not rolled back or reported as a failed commit.
    - Measured on an Apple M5: a commit point costs 4.0 ms, a records-table batch 0.13 ms. With `synchronous=FULL` and `fullfsync` off, a commit cost about 0.02 ms more than `NORMAL`, so the drive cache was not flushed.
-4. **Schema version:** `PRAGMA user_version`. Code applies numbered migrations in one transaction at open. A database with a newer version than the code supports does not open.
-5. **Records table** (schema version 1):
+4. **Schema version:** `PRAGMA user_version`, now 2. Code applies numbered migrations in one transaction at open. Version 1 creates the settings, records, and manifest tables; version 2 adds the keyword index and indexes existing text. A database with a newer version than the code supports does not open.
+5. **Records table:**
 
    | Column | Type | Content |
    |---|---|---|

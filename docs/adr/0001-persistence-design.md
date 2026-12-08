@@ -96,7 +96,7 @@ Sync on macOS: a plain `fsync` does not flush the drive cache. Since JDK 9, `Fil
     - A row with a pending tombstone (decision 2) is copied. Its records-table location moves with it, so the pending tombstone is rebuilt on the new row. If it were dropped instead, its ID would point to a removed segment, and the manifest commit refuses that.
     - Segments that are not selected are not rewritten. A test counts the files written.
 11. **Recovery**
-    - On open: read the manifest, delete segment and tombstone files that the manifest does not list, and open the listed segments. Then replay the WAL files in order, applying the frames above the last flushed sequence number. Delete the WAL files whose records are all at or below it. Rebuild the pending tombstones from the records table (decision 2). New writes go to a new WAL file; an old file is never appended to.
+    - On open: read the manifest, delete segment and tombstone files that the manifest does not list, and open the listed segments. Then replay the WAL files in order, applying the frames above the last flushed sequence number. Delete the WAL files whose records are all at or below it, and WAL files with no frames (an open without writes leaves one; the next WAL file of this open gets the same name). Rebuild the pending tombstones from the records table (decision 2). New writes go to a new WAL file; an old file is never appended to.
 
 ## Consequences
 

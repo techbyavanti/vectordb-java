@@ -4,3 +4,5 @@ numpy==2.2.1
 pytrec-eval-terrier==0.5.7
 bm25s==0.2.6
 PyStemmer==2.2.0.3
+# Embeddings for the hybrid-search evaluation (ONNX Runtime; no PyTorch).
+fastembed==0.9.1

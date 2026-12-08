@@ -6,7 +6,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * Searches an {@link HnswGraph} (ADR-0004, decision 5): a beam of 1 from the entry node down to
  * level 1, then a beam of {@code max(ef, k)} on level 0. Nodes that {@code accept} rejects are
- * traversed but never returned (Lucene {@code acceptOrds}).
+ * traversed but never returned (Lucene {@code acceptOrds}). An optional visit limit stops a search
+ * that scores too many nodes; the caller then falls back to exact search (Lucene).
  *
  * <p>This class is thread-safe. Each thread reuses its own visited set.
  */
@@ -17,9 +18,10 @@ public final class HnswSearcher {
    *
    * @param nodes node of each hit
    * @param scores score of each hit, from the {@link QueryScorer}
+   * @param complete false when the search stopped at its visit limit
    */
   @SuppressWarnings("ArrayRecordComponent") // internal result; copies would cost time per search
-  public record Result(int[] nodes, float[] scores) {
+  public record Result(int[] nodes, float[] scores, boolean complete) {
     public int size() {
       return nodes.length;
     }
@@ -38,11 +40,25 @@ public final class HnswSearcher {
    */
   public static Result search(
       HnswGraph graph, QueryScorer scorer, @Nullable IntPredicate accept, int k, int ef) {
+    return search(graph, scorer, accept, k, ef, Long.MAX_VALUE);
+  }
+
+  /**
+   * As {@link #search(HnswGraph, QueryScorer, IntPredicate, int, int)}, but stops after scoring
+   * {@code maxVisits} nodes on level 0; the result is then marked incomplete.
+   */
+  public static Result search(
+      HnswGraph graph,
+      QueryScorer scorer,
+      @Nullable IntPredicate accept,
+      int k,
+      int ef,
+      long maxVisits) {
     if (k < 1) {
       throw new IllegalArgumentException("k must be at least 1");
     }
     if (graph.entryNode() < 0) {
-      return new Result(new int[0], new float[0]);
+      return new Result(new int[0], new float[0], true);
     }
     VisitedSet visited = VISITED.get();
     int[] buf = new int[2 * graph.maxConnections()];
@@ -50,11 +66,35 @@ public final class HnswSearcher {
     ScoredQueue candidates = new ScoredQueue(64, true);
     int[] entry = {graph.entryNode()};
     for (int level = graph.topLevel(); level > 0; level--) {
-      searchLayer(graph, level, entry, 1, 1, scorer, null, visited, results, candidates, buf);
+      searchLayer(
+          graph,
+          level,
+          entry,
+          1,
+          1,
+          scorer,
+          null,
+          visited,
+          results,
+          candidates,
+          buf,
+          Long.MAX_VALUE);
       entry[0] = best(results);
     }
-    searchLayer(
-        graph, 0, entry, 1, Math.max(ef, k), scorer, accept, visited, results, candidates, buf);
+    boolean complete =
+        searchLayer(
+            graph,
+            0,
+            entry,
+            1,
+            Math.max(ef, k),
+            scorer,
+            accept,
+            visited,
+            results,
+            candidates,
+            buf,
+            maxVisits);
     while (results.size() > k) {
       results.pop();
     }
@@ -65,14 +105,16 @@ public final class HnswSearcher {
       scores[i] = results.topScore();
       nodes[i] = results.pop();
     }
-    return new Result(nodes, scores);
+    return new Result(nodes, scores, complete);
   }
 
   /**
    * Greedy beam search on one level. On return, {@code results} (a min-heap) holds up to {@code ef}
    * accepted nodes with the highest scores.
+   *
+   * @return false when the search stopped after scoring {@code maxVisits} nodes
    */
-  static void searchLayer(
+  static boolean searchLayer(
       HnswGraph graph,
       int level,
       int[] entryNodes,
@@ -83,7 +125,9 @@ public final class HnswSearcher {
       VisitedSet visited,
       ScoredQueue results,
       ScoredQueue candidates,
-      int[] buf) {
+      int[] buf,
+      long maxVisits) {
+    long visits = 0;
     results.clear();
     candidates.clear();
     visited.reset(graph.size());
@@ -113,6 +157,9 @@ public final class HnswSearcher {
         if (!visited.add(node)) {
           continue;
         }
+        if (++visits > maxVisits) {
+          return false;
+        }
         float s = scorer.score(node);
         if (results.size() < ef || s > results.topScore()) {
           candidates.push(s, node);
@@ -125,6 +172,7 @@ public final class HnswSearcher {
         }
       }
     }
+    return true;
   }
 
   private static int best(ScoredQueue minHeap) {

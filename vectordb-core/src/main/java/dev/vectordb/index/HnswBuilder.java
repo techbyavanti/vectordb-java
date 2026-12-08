@@ -90,7 +90,7 @@ public final class HnswBuilder {
     int entryCount = 1;
     for (int l = graph.topLevel(); l > level; l--) {
       HnswSearcher.searchLayer(
-          graph, l, entries, 1, 1, toNode, null, visited, results, candidates, buf);
+          graph, l, entries, 1, 1, toNode, null, visited, results, candidates, buf, Long.MAX_VALUE);
       entries[0] = results.topNode(); // ef = 1: the only result
     }
     for (int l = Math.min(level, graph.topLevel()); l >= 0; l--) {
@@ -105,7 +105,8 @@ public final class HnswBuilder {
           visited,
           results,
           candidates,
-          buf);
+          buf,
+          Long.MAX_VALUE);
       // Candidates best first.
       int n = results.size();
       int[] cand = new int[n];

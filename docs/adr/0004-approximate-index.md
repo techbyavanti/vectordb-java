@@ -9,7 +9,7 @@ Exact search compares the query with every record, so its cost grows linearly wi
 
 ## Open-source designs compared
 
-Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md`; Lucene `util/hnsw/HnswGraphBuilder.java`, `util/hnsw/HnswGraphSearcher.java`, and `codecs/lucene99/Lucene99HnswVectorsFormat.java`; the JVector README and `GraphIndexBuilder` examples.
+Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md`; Lucene `util/hnsw/HnswGraphBuilder.java`, `util/hnsw/HnswGraphSearcher.java`, `codecs/lucene99/Lucene99HnswVectorsFormat.java`, and `search/AbstractKnnVectorQuery.java`; the JVector README and `GraphIndexBuilder` examples; the Qdrant indexing and query-planning documentation; the Weaviate filtering documentation.
 
 | Topic | hnswlib | Lucene | JVector | This project |
 |---|---|---|---|---|
@@ -21,6 +21,15 @@ Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md
 | Full neighbor list on a back link | Run the heuristic again over the old list plus the new node: O(M²) scores per back link | Add the new node, then remove the worst non-diverse neighbor, else the worst: usually a few scores | Temporary overflow (`neighborOverflow`), then prune | As Lucene, because a back link happens for each selected neighbor of each insertion, and the build has no SIMD |
 | Deleted or filtered nodes in search | Marked deleted, skipped in results | `acceptOrds`: traverse all nodes, collect only accepted ones | Not compared | As Lucene: traverse through deleted rows, collect only live rows |
 | Storage | One in-memory index, saved as one file | `.vex`: per level, per node, a count and delta-coded neighbor IDs, plus an offsets table | On-disk graph with vectors inline | Fixed-width neighbor slots in the segment file (decision 3) |
+
+Filtered search:
+
+| Project | Filter cardinality | Strategy choice |
+|---|---|---|
+| Lucene | Exact: the filter is a bit set with a cost | Exact search when the cost is at most k; else graph search with `acceptOrds` and a visit limit of cost + 1; exact search when it reaches the limit |
+| Qdrant | Estimated from the payload index | Full scan below `full_scan_threshold` (10,000 KB of vectors); else filterable HNSW |
+| Weaviate | From the inverted index | ACORN (default since 1.34); flat search below `flatSearchCutOff` |
+| This project | No metadata index: estimated from a random sample of 256 rows per segment | Exact scan below 3% sampled selectivity; else in-graph filtering with a visit limit of rows / 4 and an exact fallback (measured, decision 6) |
 
 ## Decision
 
@@ -37,7 +46,12 @@ Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md
    - Fixed-width slots give the neighbors of a node with one multiplication on level 0 and one binary search on upper levels, read in place from the memory map. Lucene's delta coding is smaller (about 2 bytes per neighbor instead of 4), but needs decoding and an offsets table.
 4. **Build:** nodes are inserted in row order. The level of a node is `floor(-ln(U) * (1 / ln M))` with a `SplittableRandom` of seed 42. Each insertion descends with a beam of 1 to its level, then searches each lower level with a beam of `efConstruction`, selects neighbors with the diversity rule, and adds back links. The build keeps the score of each link, so a full neighbor list is pruned without new scores for the existing links. Scores use the float32 vectors and the collection metric (higher is better; L2 uses the negative squared distance).
 5. **Search:** descend with a beam of 1 from the entry node to level 1, then search level 0 with a beam of `max(efSearch, k)`. Rows that are deleted, or that have a pending tombstone, are traversed but not collected. Graph results have exact float32 scores, so int8 rerank does not apply to them.
-6. **Filtered search:** three strategies, selected per segment from the filter cardinality: exact search over the filtered rows, in-graph filtering (traverse all nodes, collect only matching ones), and post-filtering with oversampling. Phase 2 measures all three at 1%, 10%, 50%, and 90% selectivity and sets the thresholds. Until then, a segment with a filter is searched exactly.
+6. **Filtered search** on a graph segment (`FilterStrategy`; small segments and the memtable are always scanned exactly):
+   - The filter is a Java predicate on decoded metadata, and there is no metadata index. So the selectivity is estimated from 256 rows drawn at random with a seed per segment (repeatable). A fixed stride was rejected: it aliased with periodic data (lesson L22).
+   - `EXACT`: scan every row; decode metadata only for rows that can enter the top k. Its cost does not depend on the selectivity.
+   - `IN_GRAPH`: traverse the graph, collect only live matching rows. It stops after scoring `rows / 4` rows, because one visit (a random vector read and a metadata decode) costs several sequential scan rows; then, or when it finds fewer matches than expected, the segment is scanned exactly (as Lucene falls back).
+   - `POST_FILTER`: graph search for `1.5 * k / selectivity` live rows, then filter them; exact scan when fewer than k match.
+   - `AUTO` (default): `EXACT` when the sampled selectivity is below 3% or at most k rows are expected to match, else `IN_GRAPH`. Set by the measurement below.
 7. **Parameters recorded:** `M`, `efConstruction`, `efSearch`, `minRows`, the sweep range, the seed, and recall and latency for each setting, under `benchmarks/reports/`.
 
 ## Evaluation
@@ -48,11 +62,46 @@ Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md
 - Target: recall@10 of at least 0.95 at 1M vectors (SIFT), with p50 latency at least 10 times lower than exact search measured in the same run (lesson L20).
 - The JVM compiles hot loops to machine code, so a Java graph search is expected to meet the target without native code. If it does not, choose between tuning and an optional native library, and record the result here.
 
+## Measured result
+
+Report: `benchmarks/reports/hnsw.md` (SIFT-1M, L2, 1,000 queries, warm page cache, `M = 16`, `efConstruction = 100`, `minRows = 20,000`). The collection has 9 segments: 5 with graphs (one of 640,000 rows and four of 80,000) and 4 flushed segments of 10,000 rows without graphs. Exact search on the same collection in the same run: p50 65.8 ms.
+
+| efSearch | recall@10 (ties) | p50 | p95 | speedup |
+|---|---|---|---|---|
+| 10 | 0.814 | 3.10 ms | 3.34 ms | 21.2 |
+| 20 | 0.901 | 3.38 ms | 3.58 ms | 19.5 |
+| 40 | 0.961 | 3.78 ms | 4.14 ms | 17.4 |
+| 80 | 0.985 | 4.52 ms | 5.39 ms | 14.6 |
+| 160 | 0.996 | 5.96 ms | 7.16 ms | 11.0 |
+| 320 | 0.999 | 8.42 ms | 9.93 ms | 7.8 |
+
+- The target is met from `efSearch = 40` (recall 0.961, 17.4 times faster) to 160 (0.996, 11.0 times). The default `efSearch = 100` lies between the measured 80 and 160 rows.
+- The 40,000 rows without graphs set a latency floor. Exact search costs 65.8 ms for 1,000,000 rows, so these rows cost about 2.6 ms (a linear estimate), most of the 3.1 ms at `efSearch = 10`.
+- Writing 1,000,000 rows took 543 s, most of it in graph builds (each 80,000-row graph about 20 s, then one of 640,000 rows). Writes wait during each build, because compaction holds the writer lock.
+- Graph size: 126.7 MB for level 0 (132 bytes per row in graphs), against 512 MB of float32 vectors.
+
+Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, `efSearch = 100`; metadata `bucket = row % 100`; reference: exact filtered search in the same run). p50 in ms, recall@10 in brackets when below 1.000.
+
+| Filter keeps | AUTO | EXACT | IN_GRAPH | POST_FILTER (p95) |
+|---|---|---|---|---|
+| 1% | 72.6 | 72.7 | 117.9 | 64.7 (75.5) |
+| 2% | 70.8 | 70.6 | 66.9 (p95 93.0) | 22.8 [0.999] (62.2) |
+| 5% | 35.6 [0.999] | 69.4 | 36.3 [0.999] | 15.0 [0.988] (59.9) |
+| 10% | 22.7 | 68.6 | 23.2 | 7.1 [0.976] (54.2) |
+| 20% | 15.1 [0.999] | 68.6 | 15.7 [0.999] | 6.3 [0.978] (49.9) |
+| 50% | 9.3 [0.996] | 68.4 | 9.2 [0.996] | 5.9 [0.989] (11.7) |
+| 90% | 7.2 [0.993] | 68.8 | 7.1 [0.993] | 5.8 [0.992] (7.1) |
+
+- `EXACT` costs about 70 ms at every selectivity. `IN_GRAPH` is 1.9 to 9.5 times faster from 5% up, and slower below 2%, where it reaches its visit limit and then scans. AUTO follows the better of the two at every measured point.
+- `POST_FILTER` has the lowest p50 from 2% up, but its p95 is 50 to 62 ms from 2% to 20% (a segment with fewer than k matching candidates is scanned in full) and its recall is 0.976 to 0.989. AUTO does not use it. Post-filtering with an in-graph fallback instead of a full scan is in the backlog.
+- Filtered graph search costs more than unfiltered (9.3 ms at 50% against about 5 ms), because each visit decodes metadata. A metadata index would remove the sample and the decodes; it is part of the Phase 2 SQL-filter decision (ADR-0003 decision 7).
+
 ## Consequences
 
 - Each segment stores its own graph. Compaction builds a new graph for the new segment, and the build time adds to the compaction time. Compaction holds the writer lock, so writes wait during a graph build.
 - A search visits every segment: graph segments with HNSW, and small segments and the memtable exactly. The number of small segments therefore sets a floor on latency.
 - Graph size: level 0 uses `4 * (1 + 2 * M)` bytes per row (132 bytes for `M = 16`), plus a small part for upper levels.
+- Next steps, by measured cost: graphs for the small segments or fewer of them (the latency floor), and a faster or concurrent build (the write stall). Both are in the backlog.
 - Tests: recall of the graph against exact search for all three metrics; deleted rows are never returned; the graph is the same for the same seed; neighbor counts stay within limits; the stored graph equals the built graph; a changed byte in the graph section is detected.
 
 ## Alternatives considered

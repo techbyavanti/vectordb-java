@@ -5,6 +5,7 @@ import dev.vectordb.index.HnswGraph;
 import dev.vectordb.index.HnswSearcher;
 import dev.vectordb.index.NodeScorer;
 import dev.vectordb.index.OnHeapHnswGraph;
+import dev.vectordb.index.QueryScorer;
 import dev.vectordb.storage.CompactionPolicy;
 import dev.vectordb.storage.DeletedRows;
 import dev.vectordb.storage.FileSync;
@@ -20,10 +21,12 @@ import dev.vectordb.storage.WalReader;
 import dev.vectordb.storage.WalWriter;
 import java.io.Closeable;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Comparator;
@@ -37,6 +40,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.SplittableRandom;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -207,11 +211,19 @@ public final class DurableCollection implements Closeable {
    * @param efConstruction build beam, at least 1
    * @param efSearch search beam on level 0, raised to {@code k} when smaller; at least 1
    * @param minRows smallest segment that gets a graph; {@link Integer#MAX_VALUE} turns graphs off
+   * @param filterStrategy how a filtered query searches a graph segment; {@link
+   *     FilterStrategy#AUTO} chooses per segment
    */
-  public record Hnsw(int m, int efConstruction, int efSearch, int minRows) {
-    /** M = 16, efConstruction = 100 (Lucene), efSearch = 100, graphs from 20,000 rows. */
+  public record Hnsw(
+      int m, int efConstruction, int efSearch, int minRows, FilterStrategy filterStrategy) {
+    /** M = 16, efConstruction = 100 (Lucene), efSearch = 100, graphs from 20,000 rows, AUTO. */
     public static final Hnsw DEFAULT =
-        new Hnsw(HnswBuilder.DEFAULT_M, HnswBuilder.DEFAULT_EF_CONSTRUCTION, 100, 20_000);
+        new Hnsw(
+            HnswBuilder.DEFAULT_M,
+            HnswBuilder.DEFAULT_EF_CONSTRUCTION,
+            100,
+            20_000,
+            FilterStrategy.AUTO);
 
     /** No graphs: every search is exact. */
     public static final Hnsw OFF = DEFAULT.withMinRows(Integer.MAX_VALUE);
@@ -221,17 +233,38 @@ public final class DurableCollection implements Closeable {
         throw new IllegalArgumentException(
             "m >= 2, efConstruction >= 1, efSearch >= 1, and minRows >= 1 required");
       }
+      Objects.requireNonNull(filterStrategy, "filterStrategy");
     }
 
     /** These settings with another search beam. */
     public Hnsw withEfSearch(int newEfSearch) {
-      return new Hnsw(m, efConstruction, newEfSearch, minRows);
+      return new Hnsw(m, efConstruction, newEfSearch, minRows, filterStrategy);
     }
 
     /** These settings with another smallest graph segment. */
     public Hnsw withMinRows(int newMinRows) {
-      return new Hnsw(m, efConstruction, efSearch, newMinRows);
+      return new Hnsw(m, efConstruction, efSearch, newMinRows, filterStrategy);
     }
+
+    /** These settings with another filter strategy. */
+    public Hnsw withFilterStrategy(FilterStrategy newStrategy) {
+      return new Hnsw(m, efConstruction, efSearch, minRows, newStrategy);
+    }
+  }
+
+  /**
+   * How a filtered query searches a segment that has a graph (ADR-0004, decision 6). The others
+   * exist to measure; {@link #AUTO} is the default.
+   */
+  public enum FilterStrategy {
+    /** {@link #EXACT} below a sampled selectivity of 3%, else {@link #IN_GRAPH} (measured). */
+    AUTO,
+    /** Scan every row; decode metadata only for rows that can enter the top k. */
+    EXACT,
+    /** Traverse the graph; collect only matching rows; exact scan when it visits too many. */
+    IN_GRAPH,
+    /** Graph search for more candidates, then filter them; exact scan when too few match. */
+    POST_FILTER
   }
 
   /** When a write is forced to disk (ADR-0001 decision 1). */
@@ -280,6 +313,9 @@ public final class DurableCollection implements Closeable {
 
   /** A pinned snapshot. For tests. */
   interface Pin extends Closeable {}
+
+  /** Default candidates per list of hybrid search (ADR-0006). */
+  public static final int DEFAULT_CANDIDATE_K = 100;
 
   static final String DB_FILE = "collection.db";
   private static final String DIM_KEY = "dim";
@@ -570,8 +606,10 @@ public final class DurableCollection implements Closeable {
               });
       previous = r.lastSequence();
       last = Math.max(last, r.lastSequence());
-      if (r.lastSequence() <= flushed) {
-        Files.delete(file); // every operation in it is in a segment
+      if (r.frames() == 0 || r.lastSequence() <= flushed) {
+        // Empty (an open with no writes), or every operation in it is in a segment. An empty file
+        // must go: the next WAL file of this open gets the same first sequence number.
+        Files.delete(file);
       } else {
         walFiles.add(file);
       }
@@ -767,6 +805,70 @@ public final class DurableCollection implements Closeable {
   }
 
   /**
+   * Hybrid search (ADR-0006): the top {@code candidateK} of vector search and of keyword search,
+   * fused with Reciprocal Rank Fusion with constant {@code rrfK}. Scores are fused RRF scores. Both
+   * lists apply {@code filter}. The two searches run one after the other, so a write between them
+   * can be in one list and not the other.
+   *
+   * @param candidateK results taken from each list, at least {@code k}
+   */
+  public List<Hit> searchHybrid(
+      float[] vector,
+      String text,
+      int k,
+      @Nullable Predicate<Map<String, Object>> filter,
+      int rrfK,
+      int candidateK)
+      throws IOException {
+    if (k < 1 || candidateK < k || rrfK < 1) {
+      throw new IllegalArgumentException("k >= 1, candidateK >= k, and rrfK >= 1 required");
+    }
+    List<Hit> byVector = search(vector, candidateK, filter);
+    List<Hit> byKeyword = searchKeyword(text, candidateK, filter);
+    return Rrf.fuse(List.of(byVector, byKeyword), rrfK, k);
+  }
+
+  /** {@link #searchHybrid} with RRF k = 60 and 100 candidates from each list (ADR-0006). */
+  public List<Hit> searchHybrid(
+      float[] vector, String text, int k, @Nullable Predicate<Map<String, Object>> filter)
+      throws IOException {
+    return searchHybrid(vector, text, k, filter, Rrf.DEFAULT_K, Math.max(k, DEFAULT_CANDIDATE_K));
+  }
+
+  /**
+   * Keyword search (BM25, ADR-0006) over the text of live records that pass {@code filter} (or all
+   * when it is null). Scores are FTS5 {@code bm25()} negated, so higher is better; results are
+   * sorted best first. Each term of {@code query} is matched literally, and a record matches when
+   * it contains any term. Records without text never match. Like vector search, it sees a write
+   * with {@link Durability#INTERVAL} after the next drain.
+   *
+   * <p>The keyword index is in SQLite, so this call takes the writer lock.
+   */
+  public List<Hit> searchKeyword(
+      String query, int k, @Nullable Predicate<Map<String, Object>> filter) throws IOException {
+    Objects.requireNonNull(query, "query");
+    if (k < 1) {
+      throw new IllegalArgumentException("k must be at least 1");
+    }
+    writer.lock();
+    try {
+      checkUsable();
+      List<RecordStore.KeywordHit> found =
+          store.keyword(
+              query,
+              k,
+              filter == null ? meta -> true : meta -> filter.test(MetadataCodec.decode(meta)));
+      List<Hit> hits = new ArrayList<>(found.size());
+      for (RecordStore.KeywordHit h : found) {
+        hits.add(new Hit(h.id(), (float) h.score(), MetadataCodec.decode(h.metadata())));
+      }
+      return hits;
+    } finally {
+      writer.unlock();
+    }
+  }
+
+  /**
    * Exact top-k search over live records that pass {@code filter} (or all records when {@code
    * filter} is null). Results are sorted best first. Runs while writes, flushes, and compactions go
    * on, on one consistent snapshot.
@@ -832,12 +934,9 @@ public final class DurableCollection implements Closeable {
     for (SegmentView v : snap.segments()) {
       Segment seg = v.ref.segment;
       HnswGraph graph = seg.graph();
-      if (graph != null && filter == null && seg.rows() >= options.hnsw().minRows()) {
-        HnswSearcher.Result r =
-            HnswSearcher.search(
-                graph, row -> seg.score(q, qq, l2, row), v::isLive, k, options.hnsw().efSearch());
-        for (int i = 0; i < r.size(); i++) {
-          graphHits.add(new Candidate(r.scores()[i], null, v, r.nodes()[i]));
+      if (graph != null && seg.rows() >= options.hnsw().minRows()) {
+        if (!searchGraph(v, graph, q, qq, l2, k, filter, graphHits)) {
+          scanSegment(v, q, qq, l2, int8, filter, pool, poolSize, block);
         }
       } else {
         scanSegment(v, q, qq, l2, int8, filter, pool, poolSize, block);
@@ -879,6 +978,176 @@ public final class DurableCollection implements Closeable {
       }
     }
     return hits;
+  }
+
+  /** Rows sampled per segment to estimate the selectivity of a filter. */
+  static final int FILTER_SAMPLE_ROWS = 256;
+
+  /**
+   * AUTO scans exactly when the sampled selectivity is below 3%, and filters in the graph above it.
+   * Measured on SIFT-1M (`benchmarks/reports/filtered-search.md`): exact search costs the same at
+   * every selectivity (about 70 ms); in-graph filtering costs 78 ms at 2% and 41 ms at 5%.
+   */
+  static final double AUTO_EXACT_BELOW = 0.03;
+
+  /**
+   * In-graph filtering stops after scoring {@code rows / 4} rows. One visit costs a random vector
+   * read and a metadata decode, several times one row of a sequential scan.
+   */
+  static final int IN_GRAPH_VISIT_DIVISOR = 4;
+
+  /** Post-filtering asks for {@code k / selectivity} candidates times this factor. */
+  static final double POST_FILTER_MARGIN = 1.5;
+
+  /**
+   * Searches a graph segment, without a filter or with the filter strategy (ADR-0004 decision 6).
+   * Adds exact-score hits to {@code out}.
+   *
+   * @return false when the caller must scan the segment exactly instead
+   */
+  private boolean searchGraph(
+      SegmentView v,
+      HnswGraph graph,
+      float[] q,
+      float qq,
+      boolean l2,
+      int k,
+      @Nullable Predicate<Map<String, Object>> filter,
+      List<Candidate> out)
+      throws IOException {
+    Segment seg = v.ref.segment;
+    QueryScorer scorer = row -> seg.score(q, qq, l2, row);
+    int ef = options.hnsw().efSearch();
+    if (filter == null) {
+      addHits(HnswSearcher.search(graph, scorer, v::isLive, k, ef), v, k, null, out);
+      return true;
+    }
+    double selectivity = sampleSelectivity(v, filter);
+    long expectedMatches = (long) Math.ceil(selectivity * seg.rows());
+    FilterStrategy strategy = options.hnsw().filterStrategy();
+    if (strategy == FilterStrategy.AUTO) {
+      strategy =
+          selectivity < AUTO_EXACT_BELOW || expectedMatches <= k
+              ? FilterStrategy.EXACT
+              : FilterStrategy.IN_GRAPH;
+    }
+    try {
+      return switch (strategy) {
+        case EXACT, AUTO -> false;
+        case IN_GRAPH -> filterInGraph(v, graph, scorer, k, ef, filter, expectedMatches, out);
+        case POST_FILTER -> postFilter(v, graph, scorer, k, ef, filter, selectivity, out);
+      };
+    } catch (UncheckedIOException e) {
+      throw e.getCause();
+    }
+  }
+
+  /**
+   * In-graph filtering: traverse all rows, collect only matching ones. Falls back to an exact scan
+   * when it reaches its visit limit (as Lucene does), or finds fewer matches than expected.
+   */
+  private static boolean filterInGraph(
+      SegmentView v,
+      HnswGraph graph,
+      QueryScorer scorer,
+      int k,
+      int ef,
+      Predicate<Map<String, Object>> filter,
+      long expectedMatches,
+      List<Candidate> out) {
+    Segment seg = v.ref.segment;
+    HnswSearcher.Result r =
+        HnswSearcher.search(
+            graph,
+            scorer,
+            row -> v.isLive(row) && matches(seg, row, filter),
+            k,
+            ef,
+            seg.rows() / IN_GRAPH_VISIT_DIVISOR);
+    if (!r.complete() || r.size() < Math.min(k, expectedMatches)) {
+      return false;
+    }
+    addHits(r, v, k, null, out);
+    return true;
+  }
+
+  /** Post-filtering: search for {@code k / selectivity} live rows, then filter them. */
+  private static boolean postFilter(
+      SegmentView v,
+      HnswGraph graph,
+      QueryScorer scorer,
+      int k,
+      int ef,
+      Predicate<Map<String, Object>> filter,
+      double selectivity,
+      List<Candidate> out) {
+    int rows = v.ref.segment.rows();
+    int wanted =
+        (int) Math.min(rows, Math.ceil(k / Math.max(selectivity, 1e-3) * POST_FILTER_MARGIN));
+    HnswSearcher.Result r =
+        HnswSearcher.search(graph, scorer, v::isLive, wanted, Math.max(ef, wanted));
+    return addHits(r, v, k, filter, out) >= k;
+  }
+
+  /** Adds up to {@code k} hits of {@code r} that pass {@code filter}; returns how many. */
+  private static int addHits(
+      HnswSearcher.Result r,
+      SegmentView v,
+      int k,
+      @Nullable Predicate<Map<String, Object>> filter,
+      List<Candidate> out) {
+    Segment seg = v.ref.segment;
+    int added = 0;
+    List<Candidate> hits = new ArrayList<>();
+    for (int i = 0; i < r.size() && added < k; i++) {
+      int row = r.nodes()[i];
+      if (filter == null || matches(seg, row, filter)) {
+        hits.add(new Candidate(r.scores()[i], null, v, row));
+        added++;
+      }
+    }
+    if (filter == null || added >= k) {
+      out.addAll(hits);
+    }
+    return added;
+  }
+
+  /**
+   * Fraction of a sample of live rows that pass {@code filter}. The sample is random with a seed
+   * per segment, so it is repeatable; a fixed stride would alias with periodic data (lesson L22).
+   */
+  private static double sampleSelectivity(SegmentView v, Predicate<Map<String, Object>> filter)
+      throws IOException {
+    Segment seg = v.ref.segment;
+    int live = 0;
+    int pass = 0;
+    for (int row : sampleRows(seg.rows(), FILTER_SAMPLE_ROWS, seg.id())) {
+      if (v.isLive(row)) {
+        live++;
+        if (filter.test(MetadataCodec.decode(seg.metadataBytes(row)))) {
+          pass++;
+        }
+      }
+    }
+    return live == 0 ? 0 : (double) pass / live;
+  }
+
+  /** {@code n} rows drawn uniformly (with replacement) from {@code rows}, or all when fewer. */
+  static int[] sampleRows(int rows, int n, long seed) {
+    if (rows <= n) {
+      int[] all = new int[rows];
+      Arrays.setAll(all, i -> i);
+      return all;
+    }
+    return new SplittableRandom(seed).ints(n, 0, rows).toArray();
+  }
+
+  private static boolean matches(Segment seg, int row, Predicate<Map<String, Object>> filter) {
+    try {
+      return filter.test(MetadataCodec.decode(seg.metadataBytes(row)));
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /** Exact scan of one segment into {@code pool}: float32 scores, or int8 scores for rerank. */

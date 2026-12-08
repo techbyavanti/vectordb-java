@@ -795,18 +795,125 @@ class DurableCollectionTest {
         }
         Set<String> truth = Set.copyOf(ids(want));
         found += (int) got.stream().filter(h -> truth.contains(h.id())).count();
-        java.util.function.Predicate<Map<String, Object>> f =
-            m -> Integer.valueOf(1).equals(m.get("group"));
-        assertEquals(ids(expected.search(q, 10, f)), ids(c.search(q, 10, f)), "filter: exact");
       }
       double recall = found / (10.0 * queries.length);
       assertTrue(recall >= 0.95, "recall@10 = " + recall);
+    }
+    // Filtered search: EXACT equals brute force; the graph strategies return only matching live
+    // rows, with high recall (ADR-0004 decision 6).
+    java.util.function.Predicate<Map<String, Object>> f =
+        m -> Integer.valueOf(1).equals(m.get("group"));
+    for (DurableCollection.FilterStrategy strategy : DurableCollection.FilterStrategy.values()) {
+      Options o = options.withHnsw(options.hnsw().withFilterStrategy(strategy));
+      try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, o)) {
+        int found = 0;
+        for (float[] q : queries) {
+          List<String> want = ids(expected.search(q, 10, f));
+          List<Hit> got = c.search(q, 10, f);
+          if (strategy == DurableCollection.FilterStrategy.EXACT) {
+            assertEquals(want, ids(got), "EXACT equals brute force");
+          }
+          for (Hit h : got) {
+            assertEquals(1, h.metadata().get("group"), strategy + " returned a non-matching row");
+          }
+          found += (int) got.stream().filter(h -> want.contains(h.id())).count();
+        }
+        double recall = found / (10.0 * queries.length);
+        assertTrue(recall >= 0.9, strategy + " filtered recall@10 = " + recall);
+      }
     }
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options)) {
       for (int i = 0; i < queries.length; i++) {
         assertEquals(before.get(i), ids(c.search(queries[i], 10, null)), "same after reopen");
       }
     }
+  }
+
+  /**
+   * Keyword search (ADR-0006) covers memtable and flushed records and applies the filter. Text and
+   * metadata commit together: after a crash between the WAL force and the records-table write, the
+   * replay restores both, and keyword search finds the text.
+   */
+  @Test
+  void keywordSearchSurvivesFlushCrashAndReopen() throws IOException {
+    Options options = new Options(4);
+    boolean[] armed = {false};
+    DurableCollection.FaultInjector crash =
+        p -> {
+          if (p == CrashPoint.AFTER_WAL_SYNC && armed[0]) {
+            armed[0] = false;
+            throw new IOException("simulated crash at " + p);
+          }
+        };
+    DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, options, crash);
+    try {
+      for (int i = 0; i < 6; i++) { // more than the memtable limit: some flush
+        c.upsert(
+            List.of(
+                new VectorRecord(
+                    "doc-" + i, unit(i), Map.of("group", i % 2), "shared word number" + i)));
+      }
+      assertTrue(c.manifest().segments().size() > 0, "flushed");
+      assertEquals(6, c.searchKeyword("shared", 10, null).size());
+      assertEquals(
+          List.of("doc-1", "doc-3", "doc-5"),
+          ids(c.searchKeyword("shared", 10, m -> Integer.valueOf(1).equals(m.get("group"))))
+              .stream()
+              .sorted()
+              .toList());
+      armed[0] = true;
+      assertThrows(
+          IOException.class,
+          () -> c.upsert(List.of(new VectorRecord("late", unit(0), Map.of("v", 7), "zebra"))));
+    } finally {
+      c.close();
+    }
+    try (DurableCollection r = DurableCollection.open(dir, DIM, Metric.DOT, options)) {
+      List<Hit> late = r.searchKeyword("ZEBRA", 10, null);
+      assertEquals(List.of("late"), ids(late));
+      assertEquals(Map.of("v", 7), late.get(0).metadata(), "metadata with the text");
+      r.delete(List.of("doc-0"));
+      assertEquals(5, r.searchKeyword("shared", 10, null).size());
+    }
+  }
+
+  /** Hybrid search fuses both lists: a keyword-only match still appears; a match in both wins. */
+  @Test
+  void hybridSearchFusesVectorAndKeywordLists() throws IOException {
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(100))) {
+      c.upsert(
+          List.of(
+              new VectorRecord("both", unit(0), Map.of(), "invoice number A-17"),
+              new VectorRecord("vector-only", unit(0), Map.of(), "unrelated words"),
+              new VectorRecord("keyword-only", unit(5), Map.of(), "invoice archive"),
+              new VectorRecord("neither", unit(9), Map.of(), "nothing here")));
+      List<Hit> hits = c.searchHybrid(unit(0), "invoice A-17", 3, null);
+      assertEquals("both", hits.get(0).id());
+      assertTrue(ids(hits).contains("keyword-only"), "keyword-only match: " + ids(hits));
+      assertTrue(ids(hits).contains("vector-only"), "vector-only match: " + ids(hits));
+      assertThrows(
+          IllegalArgumentException.class, () -> c.searchHybrid(unit(0), "x", 5, null, 60, 4));
+    }
+  }
+
+  /**
+   * Regression: each open starts a new, empty WAL file. With unflushed writes, recovery kept that
+   * empty file, so the third open in a row tried to create the same file name again.
+   */
+  @Test
+  void manyOpensWithoutWritesKeepUnflushedData() throws IOException {
+    try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(100))) {
+      c.upsert(List.of(rec("a", unit(0), 1)));
+    }
+    for (int i = 0; i < 4; i++) {
+      try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.DOT, new Options(100))) {
+        assertTrue(c.get("a").isPresent(), "open " + i);
+      }
+    }
+    assertEquals(
+        2,
+        dataFiles().stream().filter(f -> f.startsWith("wal_")).count(),
+        "the data and a new WAL");
   }
 
   private Set<String> dataFiles() throws IOException {

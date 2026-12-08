@@ -11,7 +11,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.function.IntFunction;
 
 /** Loads benchmark datasets and builds collections from them. */
 public final class BenchData {
@@ -102,13 +104,23 @@ public final class BenchData {
    */
   public static double writeDurable(AnnDataset ds, Path dir, DurableCollection.Options options)
       throws IOException {
+    return writeDurable(ds, dir, options, row -> Map.of());
+  }
+
+  /** As {@link #writeDurable(AnnDataset, Path, DurableCollection.Options)}, with metadata. */
+  public static double writeDurable(
+      AnnDataset ds,
+      Path dir,
+      DurableCollection.Options options,
+      IntFunction<Map<String, Object>> metadata)
+      throws IOException {
     FloatMatrix m = ds.base();
     long t0 = System.nanoTime();
     try (DurableCollection c =
         DurableCollection.open(dir, m.dim(), Metric.parse(ds.metric()), options)) {
       List<VectorRecord> batch = new ArrayList<>(1000);
       for (int i = 0; i < m.rows(); i++) {
-        batch.add(new VectorRecord(Integer.toString(i), m.row(i)));
+        batch.add(new VectorRecord(Integer.toString(i), m.row(i), metadata.apply(i)));
         if (batch.size() == 1000) {
           c.upsert(batch);
           batch.clear();

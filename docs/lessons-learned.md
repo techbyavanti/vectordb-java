@@ -16,10 +16,10 @@ A new phase adds a new section.
 |---|---|
 | Relevance evaluation | Ranking metrics that match `pytrec_eval` on all 300 SciFact queries (L2) |
 | ANN benchmarking | Tie-aware recall after a root-cause analysis of SIFT misses (L3, L4) |
-| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays; an honest int8 latency result with its root cause; cold reads measured without root through `msync` and `mincore`; a false regression traced to machine load (L1, L6, L13, L17, L20) |
+| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays; an honest int8 latency result with its root cause; cold reads measured without root through `msync` and `mincore`; a false regression traced to machine load; HNSW 11 to 17 times faster than exact at recall 0.96 to 0.996; a sampling bug found by a structured benchmark (L1, L6, L13, L17, L20, L22) |
 | Search system design | Storage, index, filter, and hybrid-fusion decisions with costs and alternatives (L8) |
 | Engineering judgment | Research of open-source tools before building, LTS choice, zero-warning build (L7, L9, L10) |
-| Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search; durability modes from Elasticsearch and PostgreSQL, and a macOS power-loss gap found by measuring the sync calls; a review that found a silent-loss path in point-in-time recovery (L11, L12, L14, L15, L16, L18, L19) |
+| Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search; durability modes from Elasticsearch and PostgreSQL, and a macOS power-loss gap found by measuring the sync calls; a review that found a silent-loss path in point-in-time recovery; a reopen bug found by a test that reopened more often (L11, L12, L14, L15, L16, L18, L19, L21) |
 | Reproducibility | Pinned toolchains, recorded environments, scripted datasets (L5, L6) |
 
 ## Phase 0: Foundations
@@ -190,3 +190,21 @@ A new phase adds a new section.
 - **Action:** I ran the scan loops alone with JMH at 1,000,000 rows: a heap array took 63.4 ms and the mapped segment 60.5 ms, so mapping was not the cause. Then I ran the unchanged Phase 0 code again: 71.3 ms, not 38.1. The process list showed a virtual machine at about half a CPU and 11.9 GB of swap in use. An exact scan is limited by memory bandwidth, so other load slows it. I changed the Phase 1 report to measure Phase 0 in the same run, and made the Phase 2 target relative to exact search in the same run.
 - **Result:** In one run, durable float32 is 0.95 times the in-memory p50 on SIFT-1M (68.2 against 71.5 ms) and 0.94 times on GloVe. There was no regression.
 - **Reflection:** A stored baseline is valid only for the machine state it was measured in. I almost optimized code that was not slow. Now each comparison runs both sides in one process, one after the other, and each report records the conditions it ran under.
+
+## Phase 2: Approximate and hybrid search
+
+### L21. A test that does a normal thing more often finds old bugs
+
+- **Situation:** Phase 1 was done, with 109 tests and crash tests at six points. In Phase 2, a new HNSW test opened the same collection six times in a row, once for each filter strategy.
+- **Task:** Make the new test pass.
+- **Action:** The test failed with `FileAlreadyExistsException` for a WAL file. I traced it: each open creates a new, empty WAL file named after the next sequence number. With unflushed writes, recovery kept that empty file, because its "last sequence" was taken from the file before it. So the third open without writes tried to create the same file name again. I wrote a regression test that opens a collection with unflushed data five times, saw it fail, and then made recovery delete WAL files that have no frames.
+- **Result:** The regression test and all 132 core tests pass. The bug had been in the code since the first recovery code; no Phase 1 test opened a collection more than twice without writes.
+- **Reflection:** Crash tests check the unusual paths, but this bug was on an ordinary path repeated. I will add "repeat the normal operation N times" cases (open, close, flush) to the tests of each stateful component.
+
+### L22. A fixed-stride sample can alias with the data
+
+- **Situation:** Filtered search chooses a strategy per segment from the filter selectivity, estimated on a sample of 256 rows. I first sampled every `rows / 256`-th row.
+- **Task:** Measure the strategies on SIFT-1M at 1% to 90% selectivity and set the AUTO rule (exact below 3%, in-graph above).
+- **Action:** The benchmark showed AUTO at 1% taking 123 ms, the cost of in-graph filtering, while exact took 72 ms. The 640,000-row segment had a stride of 2,500, a multiple of 100, and the benchmark metadata was `bucket = row % 100` in write order. So every sampled row had the same bucket, and the estimate was 0% or 100%, never 1%. I replaced the stride with 256 rows drawn at random, with the segment ID as the seed so that a query is repeatable, added a test on periodic rows, and measured again.
+- **Result:** AUTO at 1% took 72.6 ms (exact) and followed the faster strategy at every measured selectivity. The corrected estimates also changed post-filtering from slow to the lowest p50, which showed that its first numbers were wrong for the same reason.
+- **Reflection:** Real data is often ordered (by time, by ID, by tenant), so a fixed stride is a correlated sample. A benchmark with a known, structured distribution found the bug; random synthetic metadata would have hidden it. I now use seeded random samples for every estimate.
