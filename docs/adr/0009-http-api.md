@@ -9,7 +9,7 @@ Phase 3 makes the library a network service (gap G6): one process serves many co
 
 ## Open-source designs compared
 
-Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.json` in `qdrant/qdrant`), the Chroma server routes (`rust/frontend/src/server.rs` in `chroma-core/chroma`), and the Weaviate OpenAPI file (`openapi-specs/schema.json` in `weaviate/weaviate`). Versions: Maven Central metadata for Spring Boot and springdoc-openapi.
+Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.json` in `qdrant/qdrant`), the Chroma server routes (`rust/frontend/src/server.rs` in `chroma-core/chroma`), and the Weaviate OpenAPI file (`openapi-specs/schema.json` in `weaviate/weaviate`). For paging, read on 2026-12-14: Qdrant `lib/collection/src/collection/point_ops.rs` (`scroll_by`) and `lib/shard/src/scroll.rs`, the Chroma `Collection.get` (`chromadb/api/models/Collection.py`), and the Weaviate cursor (`entities/filters/cursor.go`, `usecases/objects/query.go`). Versions: Maven Central metadata for Spring Boot and springdoc-openapi.
 
 | Topic | Qdrant | Chroma | Weaviate | This project |
 |---|---|---|---|---|
@@ -18,6 +18,7 @@ Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.
 | Upsert | `PUT /collections/{name}/points` | `POST .../collections/{id}/upsert` | `POST /batch/objects` | `PUT /v1/collections/{name}/records` |
 | Get one record | `GET /collections/{name}/points/{id}` | `POST .../get` (IDs in body) | `GET /objects/{class}/{id}` | `GET /v1/collections/{name}/records/{id}` |
 | Delete records | `POST /collections/{name}/points/delete` | `POST .../delete` | `DELETE /batch/objects` (body) | `POST /v1/collections/{name}/records/delete` |
+| Page through records | `POST /collections/{name}/points/scroll`: `offset` (an ID, inclusive), `limit` (default 10), `filter`, `with_vector` (default false); ordered by ID; reads `limit + 1` points and returns the last one as `next_page_offset` | `POST .../get` with `limit` and `offset` (a count to skip) | `GET /objects?after={id}&limit=n`: a cursor in ID order, exclusive | `POST /v1/collections/{name}/records/scroll`: `after` (an ID, exclusive), `limit`, `filter`, `withVectors`; ordered by ID; returns `next` |
 | Search | `POST /collections/{name}/points/query` (one query API, with fusion) | `POST .../query` and `.../search` | `POST /graphql` | `POST /v1/collections/{name}/search` with a `mode` |
 | Filter syntax | `must`, `should`, `must_not` with `match` and `range` | `where` with `$eq`, `$in`, `$gt`, `$and`, `$or` | GraphQL `where` | Chroma-style operators |
 | Authentication | header `api-key`, or bearer token | header `x-chroma-token` | OIDC | header `X-API-Key` |
@@ -37,6 +38,7 @@ Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.
 | `PUT /v1/collections/{name}/records` | 200, `{"upserted": n}` |
 | `GET /v1/collections/{name}/records/{id}` | 200 with the record, 404 when it does not exist |
 | `POST /v1/collections/{name}/records/delete` | 200, `{"deleted": n}` |
+| `POST /v1/collections/{name}/records/scroll` | 200, `{"records": [...], "next": id or null}` |
 | `POST /v1/collections/{name}/search` | 200, `{"hits": [...]}` |
 | `POST /v1/collections/{name}/flush` | 204 |
 | `POST /v1/collections/{name}/compact` | 200, `{"compactions": n}` |
@@ -44,6 +46,13 @@ Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.
 - Collection names match `[a-z0-9][a-z0-9_-]{0,63}`. A name is also a directory name under the data directory, so the pattern also prevents path traversal.
 - Create with `PUT` as Qdrant does: the client names the resource. A second `PUT` with the same name is a conflict, not an update, because dimension, metric, and storage cannot change.
 - Delete records with `POST .../delete`, as Qdrant and Chroma do: a `DELETE` with a body is not portable.
+- Scroll pages through the live records in ID order (keyset paging), as the Qdrant scroll and the Weaviate cursor do:
+  - The body has `after` (the `next` value of the previous page; absent for the first page), `limit`, an optional `filter`, and `withVectors` (default false, as in Qdrant, because vectors make a page large).
+  - The service reads `limit + 1` matching records, as Qdrant does. When there is one more, `next` is the ID of the last record of the page; else `next` is null.
+  - `after` is exclusive, as in Weaviate, so `next` is the last ID that the client has. IDs compare as UTF-8 bytes.
+  - A page is read from the records table through the unique index on `id`, after the undrained writes are applied, under the writer lock. Each page shows the newest committed state; there is no snapshot across pages. A record that no write touches is in exactly one page.
+  - A count offset (Chroma) is not used: its cost grows with the offset, and a write before the offset moves records between pages.
+  - A filter is checked on the metadata in the records table. A filter that matches few records reads many rows for one page.
 - Search has one endpoint with `mode` = `vector`, `keyword`, or `hybrid` (ADR-0006), as Qdrant has one query API. `vector` needs `vector`; `keyword` needs `text`; `hybrid` needs both and takes optional `fusion` settings (`rrfK`, `candidateK`, `vectorWeight`, `keywordWeight`).
 
 ### Filters
@@ -63,7 +72,7 @@ Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.
 ### Limits
 
 - Request body: at most `vectordb.limits.max-request-bytes` (default 32 MiB); larger is 413.
-- Records per upsert and IDs per delete: at most `vectordb.limits.max-batch` (default 1,000).
+- Records per upsert, IDs per delete, and records per scroll page: at most `vectordb.limits.max-batch` (default 1,000). A scroll without `limit` returns 10 records, or `max-batch` when it is smaller.
 - `k`: at most `vectordb.limits.max-k` (default 1,000).
 - Collections: the data directory holds one directory per collection. All collections found at start are opened.
 - `/actuator/info` shows the version, the durability mode, whether a key is required, whether the web UI is served, and the three limits (ADR-0011), so that clients can size their batches. It never shows the key.

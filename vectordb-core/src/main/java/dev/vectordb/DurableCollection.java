@@ -53,11 +53,11 @@ import org.jspecify.annotations.Nullable;
  * records table in one transaction and to the memtable. With {@link Durability#REQUEST}, each write
  * drains before it returns. With {@link Durability#INTERVAL}, a background thread drains at a fixed
  * interval, and a write returns after the append. {@link #get} and {@link #delete} look at the
- * undrained operations first; {@link #size}, a flush, a compaction, and a close drain first. A
- * write drains when the undrained operations reach the memtable limit. When the memtable holds
- * {@link CollectionOptions#memtableLimit} IDs, it flushes to an immutable segment, and the manifest
- * transaction commits the flush. Compaction runs after each flush, when {@link CompactionPolicy}
- * selects segments.
+ * undrained operations first; {@link #size}, {@link #scroll}, a flush, a compaction, and a close
+ * drain first. A write drains when the undrained operations reach the memtable limit. When the
+ * memtable holds {@link CollectionOptions#memtableLimit} IDs, it flushes to an immutable segment,
+ * and the manifest transaction commits the flush. Compaction runs after each flush, when {@link
+ * CompactionPolicy} selects segments.
  *
  * <p>Updates across segments: the newest sequence number of an ID wins. An upsert or a delete of an
  * ID whose older version is in a segment adds a pending tombstone for that segment row. Search
@@ -74,8 +74,8 @@ import org.jspecify.annotations.Nullable;
  * <p>Concurrency (ADR-0001 decision 9). This class is thread-safe.
  *
  * <ul>
- *   <li>One writer at a time: writes, flushes, compactions, {@link #get}, and {@link #size} hold
- *       the writer lock. Only the writer uses the SQLite connection.
+ *   <li>One writer at a time: writes, flushes, compactions, {@link #get}, {@link #size}, and {@link
+ *       #scroll} hold the writer lock. Only the writer uses the SQLite connection.
  *   <li>A search does not take the writer lock. It takes a short read lock to score the memtable
  *       and to acquire the current snapshot: the segment list, with the deleted rows and pending
  *       tombstones of each segment. Snapshots are immutable. A writer changes the memtable and
@@ -583,18 +583,54 @@ public final class DurableCollection implements Closeable {
       if (memSequences.containsKey(id)) {
         return memVectors.get(id);
       }
-      Optional<RecordStore.StoredRecord> stored = store.get(id);
-      if (stored.isEmpty()) {
-        return Optional.empty();
-      }
-      RecordStore.Location loc =
-          Objects.requireNonNull(stored.get().location(), "flushed record without a location");
-      // The writer lock keeps the segment mapped: only a writer retires a segment.
-      float[] v = view(current.segments(), loc.segment()).segment().vector(loc.row());
-      return Optional.of(new VectorRecord(id, v, stored.get().metadata(), stored.get().text()));
+      return store.get(id).map(this::fullRecord);
     } finally {
       writer.unlock();
     }
+  }
+
+  /**
+   * Returns one page of the live records in ID order, as the scroll APIs of Qdrant and Weaviate do
+   * (ADR-0009). Pass the {@link RecordPage#next} ID of a page as {@code after} to read the next
+   * page. IDs compare as UTF-8 bytes. Each page reads the newest committed state: a record written
+   * between two pages is in a later page when its ID comes after {@code after}, and a deleted
+   * record is in no later page. For cosine collections the vectors are unit length.
+   *
+   * @param after the last ID of the previous page, or null for the first page
+   * @param limit the largest number of records in the page
+   * @param filter metadata filter, or null for all records
+   * @throws IllegalArgumentException if {@code limit} is not positive
+   */
+  public RecordPage scroll(
+      @Nullable String after, int limit, @Nullable Predicate<Map<String, Object>> filter)
+      throws IOException {
+    if (limit <= 0) {
+      throw new IllegalArgumentException("limit must be positive: " + limit);
+    }
+    writer.lock();
+    try {
+      checkUsable();
+      drain();
+      return RecordScan.page(store, after, limit, filter, this::fullRecord);
+    } finally {
+      writer.unlock();
+    }
+  }
+
+  /**
+   * The record with its vector, from the memtable or a segment. The caller holds the writer lock,
+   * which keeps the segment mapped: only a writer retires a segment.
+   */
+  private VectorRecord fullRecord(RecordStore.StoredRecord stored) {
+    RecordStore.Location loc = stored.location();
+    if (loc == null) {
+      return memVectors
+          .get(stored.id())
+          .orElseThrow(
+              () -> new IllegalStateException("record not in the memtable: " + stored.id()));
+    }
+    float[] v = view(current.segments(), loc.segment()).segment().vector(loc.row());
+    return new VectorRecord(stored.id(), v, stored.metadata(), stored.text());
   }
 
   /**

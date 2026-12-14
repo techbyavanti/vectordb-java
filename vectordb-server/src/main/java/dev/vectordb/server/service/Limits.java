@@ -1,6 +1,7 @@
 package dev.vectordb.server.service;
 
 import dev.vectordb.server.config.VectordbProperties;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Component;
 
 /** Checks the configurable request limits (ADR-0009). Thread-safe. */
@@ -20,6 +21,18 @@ public class Limits {
           ErrorCode.LIMIT_EXCEEDED,
           what + ": " + size + " items; at most " + limits.maxBatch() + " are allowed");
     }
+  }
+
+  /**
+   * The page size of a scroll: {@code requested}, which must not be above {@code maxBatch}, or the
+   * smaller of {@code fallback} and {@code maxBatch} when the request has no size.
+   */
+  public int pageSize(@Nullable Integer requested, int fallback) {
+    if (requested == null) {
+      return Math.min(fallback, limits.maxBatch());
+    }
+    checkBatch(requested, "limit");
+    return requested;
   }
 
   /** Rejects a {@code k} above {@code maxK}. */

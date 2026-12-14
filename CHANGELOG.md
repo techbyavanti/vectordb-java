@@ -4,6 +4,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- **Scroll**: `POST /v1/collections/{name}/records/scroll` pages through the records in ID order, with `after`, `limit`, an optional filter, and `withVectors` (ADR-0009). The core library has `DurableCollection.scroll`.
+- The Records page of the web UI lists the records page by page, with a filter.
+
 ## [0.5.0] - 2026-12-14
 
 Phase 5 of `docs/plan.md`: a web UI to load, search, and manage collections.

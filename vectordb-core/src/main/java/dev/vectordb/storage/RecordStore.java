@@ -86,9 +86,14 @@ public final class RecordStore implements Closeable {
       WHERE records.seq < excluded.seq
       """;
 
-  private static final String GET =
-      "SELECT seq, metadata, text, segment, seg_row, seg_seq FROM records"
-          + " WHERE id = ? AND deleted = 0";
+  private static final String RECORD_COLUMNS =
+      "SELECT id, seq, metadata, text, segment, seg_row, seg_seq FROM records";
+
+  private static final String GET = RECORD_COLUMNS + " WHERE id = ? AND deleted = 0";
+
+  /** Keyset paging in ID order through the unique index on {@code id}. */
+  private static final String SCAN =
+      RECORD_COLUMNS + " WHERE deleted = 0 AND id > ? ORDER BY id LIMIT ?";
 
   private static final String STALE_ROW =
       "SELECT segment, seg_row FROM records WHERE id = ? AND seg_seq < seq";
@@ -97,6 +102,7 @@ public final class RecordStore implements Closeable {
   private final PreparedStatement upsert;
   private final PreparedStatement delete;
   private final PreparedStatement get;
+  private final PreparedStatement scan;
   private final PreparedStatement staleRow;
 
   private RecordStore(Connection connection) throws SQLException {
@@ -104,6 +110,7 @@ public final class RecordStore implements Closeable {
     this.upsert = connection.prepareStatement(UPSERT);
     this.delete = connection.prepareStatement(DELETE);
     this.get = connection.prepareStatement(GET);
+    this.scan = connection.prepareStatement(SCAN);
     this.staleRow = connection.prepareStatement(STALE_ROW);
   }
 
@@ -315,22 +322,54 @@ public final class RecordStore implements Closeable {
     try {
       get.setString(1, id);
       try (ResultSet rs = get.executeQuery()) {
-        if (!rs.next()) {
-          return Optional.empty();
-        }
-        long seq = rs.getLong(1);
-        Map<String, Object> metadata = MetadataCodec.decode(rs.getBytes(2));
-        String text = rs.getString(3);
-        long segment = rs.getLong(4);
-        boolean flushed = !rs.wasNull() && rs.getLong(6) == seq;
-        Location location = flushed ? new Location(segment, rs.getInt(5)) : null;
-        return Optional.of(new StoredRecord(id, seq, metadata, text, location));
+        return rs.next() ? Optional.of(storedRecord(rs)) : Optional.empty();
       } finally {
         connection.commit(); // ends the read transaction, so the SQLite WAL can be checkpointed
       }
     } catch (SQLException e) {
       throw new IOException("records table read failed for id " + id, e);
     }
+  }
+
+  /**
+   * Returns up to {@code limit} live records with an ID after {@code after}, in ID order. IDs
+   * compare as UTF-8 bytes (SQLite {@code BINARY} collation).
+   *
+   * @param after the last ID of the previous page; the empty string for the first page
+   * @throws IllegalArgumentException if {@code limit} is not positive
+   */
+  public List<StoredRecord> scan(String after, int limit) throws IOException {
+    Objects.requireNonNull(after, "after");
+    if (limit <= 0) {
+      throw new IllegalArgumentException("limit must be positive: " + limit);
+    }
+    try {
+      scan.setString(1, after);
+      scan.setInt(2, limit);
+      List<StoredRecord> page = new ArrayList<>(limit);
+      try (ResultSet rs = scan.executeQuery()) {
+        while (rs.next()) {
+          page.add(storedRecord(rs));
+        }
+      } finally {
+        connection.commit();
+      }
+      return page;
+    } catch (SQLException e) {
+      throw new IOException("records table scan failed after id " + after, e);
+    }
+  }
+
+  /** Reads one row of {@link #RECORD_COLUMNS}. */
+  private static StoredRecord storedRecord(ResultSet rs) throws SQLException, IOException {
+    String id = rs.getString(1);
+    long seq = rs.getLong(2);
+    Map<String, Object> metadata = MetadataCodec.decode(rs.getBytes(3));
+    String text = rs.getString(4);
+    long segment = rs.getLong(5);
+    boolean flushed = !rs.wasNull() && rs.getLong(7) == seq;
+    Location location = flushed ? new Location(segment, rs.getInt(6)) : null;
+    return new StoredRecord(id, seq, metadata, text, location);
   }
 
   /**
@@ -621,6 +660,7 @@ public final class RecordStore implements Closeable {
       upsert.close();
       delete.close();
       get.close();
+      scan.close();
       staleRow.close();
       connection.rollback();
     } catch (SQLException e) {

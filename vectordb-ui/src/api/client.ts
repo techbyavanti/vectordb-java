@@ -3,6 +3,8 @@ import type {
   Hit,
   Metric,
   Problem,
+  ScrollPage,
+  ScrollRequest,
   SearchRequest,
   ServiceInfo,
   Storage,
@@ -109,6 +111,10 @@ export class Client {
 
   record(name: string, id: string): Promise<VectorRecord> {
     return this.call("GET", `/v1/collections/${enc(name)}/records/${enc(id)}`);
+  }
+
+  scroll(name: string, request: ScrollRequest): Promise<ScrollPage> {
+    return this.call("POST", `/v1/collections/${enc(name)}/records/scroll`, request);
   }
 
   deleteRecords(name: string, ids: string[]): Promise<unknown> {

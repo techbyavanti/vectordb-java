@@ -3,6 +3,8 @@ package dev.vectordb.server.api;
 import dev.vectordb.server.dto.DeleteRecordsRequest;
 import dev.vectordb.server.dto.DeleteRecordsResponse;
 import dev.vectordb.server.dto.RecordDto;
+import dev.vectordb.server.dto.ScrollRequest;
+import dev.vectordb.server.dto.ScrollResponse;
 import dev.vectordb.server.dto.UpsertRequest;
 import dev.vectordb.server.dto.UpsertResponse;
 import dev.vectordb.server.service.RecordService;
@@ -36,6 +38,12 @@ public class RecordController {
   @GetMapping("/{id}")
   public RecordDto get(@PathVariable String name, @PathVariable String id) throws IOException {
     return records.get(name, id);
+  }
+
+  @PostMapping("/scroll")
+  public ScrollResponse scroll(@PathVariable String name, @Valid @RequestBody ScrollRequest request)
+      throws IOException {
+    return records.scroll(name, request);
   }
 
   @PostMapping("/delete")

@@ -24,6 +24,19 @@ export interface VectorRecord {
   text?: string | null;
 }
 
+export interface ScrollRequest {
+  after?: string;
+  limit?: number;
+  filter?: Metadata;
+  withVectors?: boolean;
+}
+
+/** One page of records in ID order; `next` is the `after` value of the next page. */
+export interface ScrollPage {
+  records: { id: string; vector?: number[] | null; metadata: Metadata; text?: string | null }[];
+  next?: string | null;
+}
+
 export interface Fusion {
   rrfK?: number;
   candidateK?: number;

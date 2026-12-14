@@ -47,7 +47,7 @@ Sources read on 2026-12-08:
    - **Collections:** list, create, describe, delete (the user types the name to confirm), flush, and compact.
    - **Load:** a JSON Lines file with one record per line (`id`, `vector`, `metadata`, `text`), sent in batches of up to the service limit, with progress and a stop button.
    - **Search:** vector, keyword, and hybrid modes; `k`; a JSON filter in the ADR-0009 syntax; fusion settings; results with scores and metadata; "more like this" (vector search with a result's stored vector).
-   - **Records:** get by ID (vector, metadata, text) and delete.
+   - **Records:** a list of records in ID order, page by page, with a filter (the scroll endpoint of ADR-0009); get by ID (vector, metadata, text); delete.
    - **Console:** any request, with the JSON response and its status.
    - **Service:** health and the settings of decision 4.
 6. **Text without an embedding model.** The UI does not embed text. A user can:
@@ -86,7 +86,7 @@ Checked on 2026-12-08 with the service started by `scripts/run.sh start`. The pa
 - The UI needs Node only to build. The service JAR and the Maven build do not need it. A service started without `vectordb.ui-dir` has no UI.
 - A text query in vector mode needs a vector from the user or from a stored record. Text search without a vector uses keyword mode.
 - Without an editor library, the console has no syntax highlighting or autocomplete.
-- The UI shows only what the API returns. It has no record browsing beyond get by ID, because the API has no scroll endpoint.
+- The UI shows only what the API returns. It goes back to an earlier page of records with the `after` values that it keeps; it cannot go to a page by number.
 - The browser test is a manual check: CI runs the unit tests and the build of the UI, but no browser. A browser test in CI needs a test tool (for example Playwright) as a new dependency, compared in an ADR first. It is in the backlog.
 
 ## Alternatives considered

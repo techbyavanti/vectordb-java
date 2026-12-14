@@ -114,6 +114,33 @@ class ApiEndToEndTest {
   }
 
   @Test
+  void scrollPagesThroughRecordsInIdOrder() throws Exception {
+    createWithRecords("page");
+    send(post("/v1/collections/page/records/scroll"), "{\"limit\": 2}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.records[*].id", contains("a", "b")))
+        .andExpect(jsonPath("$.records[0].vector").doesNotExist())
+        .andExpect(jsonPath("$.records[0].text").value("red apple"))
+        .andExpect(jsonPath("$.next").value("b"));
+    send(
+            post("/v1/collections/page/records/scroll"),
+            "{\"after\": \"b\", \"limit\": 2, \"withVectors\": true}")
+        .andExpect(jsonPath("$.records[*].id", contains("c")))
+        .andExpect(jsonPath("$.records[0].vector", hasSize(2)))
+        .andExpect(jsonPath("$.next").doesNotExist());
+    send(post("/v1/collections/page/records/scroll"), "{\"filter\": {\"tag\": \"x\"}}")
+        .andExpect(jsonPath("$.records[*].id", contains("a", "c")))
+        .andExpect(jsonPath("$.next").doesNotExist());
+    problem(
+        send(post("/v1/collections/page/records/scroll"), "{\"limit\": 4}"), 400, "limit_exceeded");
+    problem(
+        send(post("/v1/collections/page/records/scroll"), "{\"limit\": 0}"),
+        400,
+        "validation_failed");
+    problem(send(post("/v1/collections/nope/records/scroll"), "{}"), 404, "collection_not_found");
+  }
+
+  @Test
   void searchInEachModeWithAFilter() throws Exception {
     createWithRecords("find");
     send(

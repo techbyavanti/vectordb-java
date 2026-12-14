@@ -195,7 +195,7 @@ Decisions (ADR-0011):
 
 ### Phase 6: Record browsing, metadata index, and a browser test (v0.6.0)
 
-Status: in progress. Scope chosen by the owner on 2026-12-14, after the `v0.5.0` release, from the backlog and the limits in ADR-0011.
+Status: in progress. Scope chosen by the owner on 2026-12-14, after the `v0.5.0` release, from the backlog and the limits in ADR-0011. Item 1 done (ADR-0009; Qdrant, Weaviate, and Chroma compared): `DurableCollection.scroll` and `POST /v1/collections/{name}/records/scroll` page through the records in ID order with keyset paging (`after`, `limit + 1` read); tests check every page against a sorted model over many flushes and compactions, with a filter, and during writes. Over HTTP, a scroll of SciFact returns all 5,183 records once, in ID order, in 6 pages of 1,000 (0.17 s). The Records page lists records page by page; a headless Chrome run checked next, previous, open, an empty filter result, and 390 px width.
 
 Work items:
 1. **Scroll endpoint:** page through the records of a collection in ID order, with an optional filter, in the core library and as `POST /v1/collections/{name}/records/scroll`. The Records page of the UI lists records page by page. Research first: the scroll and cursor APIs of Qdrant, Weaviate, and Chroma.
@@ -312,3 +312,4 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-08 | Search check after Phase 5: SciFact (5,183) and NFCorpus (3,633) loaded through the UI; `scripts/eval/http_search_check.py` added; P@1 and recall@10 per mode in ADR-0011 (lessons L31, L32). |
 | 2026-12-14 | `v0.5.0` released (tag and GitHub release with the server JAR and the web UI build), as the owner asked. |
 | 2026-12-14 | Version `0.6.0-SNAPSHOT`. Phase 6 added with three items chosen by the owner: a scroll endpoint, a metadata index for filters, and a browser test of the UI in CI. |
+| 2026-12-14 | Phase 6 item 1 done: scroll endpoint (ADR-0009) and record list in the UI (ADR-0011). |

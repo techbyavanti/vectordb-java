@@ -3,14 +3,17 @@ import type { FormEvent } from "react";
 import type { VectorRecord } from "../api/types";
 import { ErrorBox, JsonView, NeedCollection, Section, useAction } from "../components/common";
 import type { PageProps } from "./PageProps";
+import { RecordBrowser } from "./RecordBrowser";
 
 const SHOWN_NUMBERS = 16;
+const FALLBACK_MAX_BATCH = 1000;
 
-export function RecordsPage({ client, collection, recordId, refresh }: PageProps) {
+export function RecordsPage({ client, collection, info, recordId, refresh }: PageProps) {
   const [id, setId] = useState(recordId ?? "");
   const [record, setRecord] = useState<VectorRecord | null>(null);
   const [fullVector, setFullVector] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
   const action = useAction();
   const name = collection?.name;
 
@@ -18,6 +21,7 @@ export function RecordsPage({ client, collection, recordId, refresh }: PageProps
     if (!name) {
       return;
     }
+    setId(target);
     setMessage(null);
     setFullVector(false);
     setRecord(null);
@@ -52,6 +56,7 @@ export function RecordsPage({ client, collection, recordId, refresh }: PageProps
     if (done !== undefined) {
       setRecord(null);
       setMessage(`Record ${target} deleted.`);
+      setVersion(version + 1);
       await refresh();
     }
   }
@@ -59,7 +64,14 @@ export function RecordsPage({ client, collection, recordId, refresh }: PageProps
   const vector = record?.vector ?? [];
   return (
     <>
-      <Section title={`Records of ${name}`}>
+      <RecordBrowser
+        client={client}
+        collection={name}
+        maxPageSize={info?.vectordb?.limits.maxBatch ?? FALLBACK_MAX_BATCH}
+        version={version}
+        open={(target) => void load(target)}
+      />
+      <Section title={`Get a record of ${name}`}>
         <form className="row" onSubmit={submit}>
           <label>
             Record ID
