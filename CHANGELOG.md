@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - **Web UI** at `/ui/` (ADR-0011): collections (create, describe, flush, compact, delete), JSON Lines upload in batches with progress, vector, keyword, and hybrid search with filters and fusion settings, "more like this", records by ID, a request console in the Kibana style, and the service health and settings. React 19 and TypeScript in `vectordb-ui/`; the service serves the build from `vectordb.ui-dir` (`VECTORDB_UI_DIR`), and the Docker image includes it.
 - `/actuator/info` shows the version, the durability mode, and the request limits.
 - `scripts/datasets/beir_to_jsonl.py`: a BEIR set with its embeddings as JSON Lines, to load through the UI.
+- `scripts/eval/http_search_check.py`: P@1 and recall@10 per search mode through the HTTP API, for a BEIR collection.
 
 ## [0.4.0] - 2026-12-08
 

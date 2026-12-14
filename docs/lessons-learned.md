@@ -14,12 +14,14 @@ A new phase adds a new section.
 
 | Skill area | Evidence in this project |
 |---|---|
-| Relevance evaluation | Ranking metrics that match `pytrec_eval` on all 300 SciFact queries (L2) |
+| Relevance evaluation | Ranking metrics that match `pytrec_eval` on all 300 SciFact queries; search quality over HTTP measured on every judged query, not on one example (L2, L32) |
 | ANN benchmarking | Tie-aware recall after a root-cause analysis of SIFT misses (L3, L4) |
-| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays; an honest int8 latency result with its root cause; cold reads measured without root through `msync` and `mincore`; a false regression traced to machine load; HNSW 11 to 17 times faster than exact at recall 0.96 to 0.996; a sampling bug found by a structured benchmark (L1, L6, L13, L17, L20, L22) |
+| Performance engineering | Exact-search baselines that set the ANN target; JMH proof that mapped segments scan as fast as heap arrays; an honest int8 latency result with its root cause; cold reads measured without root through `msync` and `mincore`; a false regression traced to machine load; HNSW 11 to 17 times faster than exact at recall 0.96 to 0.996; a sampling bug found by a structured benchmark; keyword search 2.98 times faster after reading the query plan; a size threshold measured again after its cost moved; int8 and SIMD scan kernels with per-query work moved out of the loop; load changes inside one benchmark run found with several forks (L1, L6, L13, L17, L20, L22, L27, L28, L29, L30) |
 | Search system design | Storage, index, filter, and hybrid-fusion decisions with costs and alternatives (L8) |
 | Engineering judgment | Research of open-source tools before building, LTS choice, zero-warning build (L7, L9, L10) |
 | Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search; durability modes from Elasticsearch and PostgreSQL, and a macOS power-loss gap found by measuring the sync calls; a review that found a silent-loss path in point-in-time recovery; a reopen bug found by a test that reopened more often (L11, L12, L14, L15, L16, L18, L19, L21) |
+| Service engineering and concurrency | An error handler that hid errors; a lock found by a load test; a merge rule that was safe under the writer lock and wrong without it (L24, L25, L26) |
+| Product testing | A web UI checked in a real browser as a user does, which found a request no test covered (L31) |
 | Reproducibility | Pinned toolchains, recorded environments, scripted datasets (L5, L6) |
 
 ## Phase 0: Foundations
@@ -276,3 +278,21 @@ A new phase adds a new section.
 - **Action:** One JMH run measured both, with one fork for each benchmark. The kernel ran first, the v0.3.0 loop later. I then ran both again with three forks each, and read the JIT inlining log.
 - **Result:** The first run showed 6.015 ms for the kernel against 3.112 ms for the v0.3.0 loop. The other load had stopped between the two benchmarks: all later benchmarks in that run were about 2 times faster than in the run before it. With three forks, the kernel took 3.072 ± 0.024 ms and the v0.3.0 loop 3.076 ± 0.012 ms, and the log showed the kernel inlined into the scan.
 - **Reflection:** A single run is not one moment: benchmarks in one run execute minutes apart. Use several forks, check that the error bars are small, and repeat a surprising result before acting on it.
+
+## Phase 5: Web UI
+
+### L31. Use the UI as a user does before you call it done
+
+- **Situation:** Phase 5 added a web UI. Its logic had 15 unit tests, and a server test checked the `/ui/` path, the redirect, and `/actuator/info`. All passed.
+- **Task:** Confirm that the UI works with a real browser, a real service with an API key, and real data.
+- **Action:** The built-in browser tools were not available in the session, so I drove the installed Chrome in headless mode with `puppeteer-core`, from a folder outside the project. The script did the full flow: type the key, create a collection, upload BEIR SciFact (51 MB, 5,183 records), search in three modes, "more like this", a bad filter, a record page, the console, and the Service page, in both themes and at phone width. It also logged every failed request.
+- **Result:** All steps worked. The log showed one defect that no test covered: the browser asked for `/favicon.ico`, which is behind the API key, and got 401 on every page load. An empty icon in `index.html` fixed it. The same run confirmed that "more like this" returns the clicked record first (score 1.0000).
+- **Reflection:** Unit tests check the parts I thought of. A browser also makes requests that nobody wrote, such as the favicon, and only a run as a user shows them. The check is manual for now; a browser test in CI is in the backlog.
+
+### L32. Take examples only from the judged queries
+
+- **Situation:** After the data was loaded, I showed a sample search with the first query of `scifact-queries.jsonl`.
+- **Task:** Show that search finds relevant documents.
+- **Action:** I printed the query, its relevant documents from `qrels/test.tsv`, and the top 3 results of each mode.
+- **Result:** The list of relevant documents was empty. The queries file has 1,109 queries from all splits, and only 300 have judgments in the test split, so query 0 could not show anything. I then measured all 300 judged test queries: P@1 0.623 (vector), 0.543 (keyword), and 0.633 (hybrid). `scripts/eval/http_search_check.py` now skips queries without judgments.
+- **Reflection:** One example proves little, and an example without judgments proves nothing. Measure the whole judged set, and choose examples only from it.

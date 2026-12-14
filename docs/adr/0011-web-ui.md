@@ -57,6 +57,29 @@ Sources read on 2026-12-08:
 
    `scripts/datasets/beir_to_jsonl.py` writes a BEIR set with its precomputed BGE embeddings as a JSON Lines file, so a user can load, for example, SciFact through the UI.
 
+## Measured result
+
+Checked on 2026-12-08 with the service started by `scripts/run.sh start`. The pages were driven in headless Chrome with `puppeteer-core`, installed outside the project.
+
+- **Full flow with an API key:**
+  - The steps: create a collection, upload BEIR SciFact through the Load page, keyword search, "more like this", hybrid search, a bad filter, a record with its vector, a console request, and the Service page.
+  - Results: the upload sent 5,183 of 5,183 records. "More like this" returned the clicked record first, with score 1.0000. The bad filter showed `the filter is not valid JSON`. At 390 px width the page has no horizontal scroll.
+  - The run found one defect: the browser asked for `/favicon.ico`, which is behind the API key and got 401. The page now declares an empty icon.
+- **Two sets loaded through the Create and Load pages:** SciFact (5,183 records) and NFCorpus (3,633 records), 768-d BGE vectors, cosine.
+- **Search quality through the HTTP API** on those collections (`scripts/eval/http_search_check.py`): each test query that has relevance judgments is searched with its precomputed vector and its text.
+
+| Set | Queries | Mode | P@1 | recall@10 |
+|---|---|---|---|---|
+| SciFact | 300 | vector | 0.623 | 0.874 |
+| SciFact | 300 | keyword | 0.543 | 0.796 |
+| SciFact | 300 | hybrid | 0.633 | 0.893 |
+| NFCorpus | 323 | vector | 0.477 | 0.178 |
+| NFCorpus | 323 | keyword | 0.433 | 0.149 |
+| NFCorpus | 323 | hybrid | 0.514 | 0.184 |
+
+- Hybrid search with the default fusion has the best P@1 and recall@10 on both sets, as in the library measurement (ADR-0006, `benchmarks/reports/hybrid-beir.md`).
+- NFCorpus has low recall@10 because its queries have many relevant documents each.
+
 ## Consequences
 
 - One process serves the API and the UI. There is no CORS configuration, and the API key protects the data as before.
@@ -64,6 +87,7 @@ Sources read on 2026-12-08:
 - A text query in vector mode needs a vector from the user or from a stored record. Text search without a vector uses keyword mode.
 - Without an editor library, the console has no syntax highlighting or autocomplete.
 - The UI shows only what the API returns. It has no record browsing beyond get by ID, because the API has no scroll endpoint.
+- The browser test is a manual check: CI runs the unit tests and the build of the UI, but no browser. A browser test in CI needs a test tool (for example Playwright) as a new dependency, compared in an ADR first. It is in the backlog.
 
 ## Alternatives considered
 

@@ -65,6 +65,9 @@ To try search on real data, load BEIR SciFact through the Load page:
 1. `scripts/run.sh data scifact` and `scripts/run.sh embed scifact` (once; the embeddings take some minutes).
 2. `python3 -I scripts/datasets/beir_to_jsonl.py scifact`: writes `data/beir/scifact/scifact-records.jsonl` (5,183 records) and `scifact-queries.jsonl` (queries with vectors, to paste into vector search).
 3. In the UI: create a collection `scifact` with dim 768 and metric cosine, then upload `scifact-records.jsonl` on the Load page.
+4. Check the search quality over HTTP: `python3 -I scripts/eval/http_search_check.py scifact`. It prints P@1 and recall@10 per mode for the test queries with judgments (2026-12-08: hybrid P@1 0.633, vector 0.623, keyword 0.543).
+
+NFCorpus works the same way (`nfcorpus`, 3,633 records). Search ideas for SciFact: keyword `vitamin D deficiency` or `aspirin colorectal cancer`; then "More like this" on a result, and hybrid mode with the vector that it fills in. The UI does not embed typed text; vector search needs a stored record's vector or a vector from `scifact-queries.jsonl`.
 
 ## 5. Data and backups
 
