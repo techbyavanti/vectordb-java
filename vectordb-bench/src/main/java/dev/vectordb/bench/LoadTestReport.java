@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <pre>
  * java -Xmx4g -cp vectordb-bench/target/benchmarks.jar dev.vectordb.bench.LoadTestReport \
- *     --server-jar vectordb-server/target/vectordb-server-0.5.0-SNAPSHOT.jar --dataset fiqa
+ *     --server-jar vectordb-server/target/vectordb-server-0.6.0-SNAPSHOT.jar --dataset fiqa
  * </pre>
  *
  * <p>A command-line program. Its client threads share only thread-safe objects.

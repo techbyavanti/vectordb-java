@@ -63,7 +63,7 @@ Not done (open gaps):
 ## 3. Scope
 
 - In scope: int8 quantization with float32 rerank (Phase 1), BM25 hybrid search (Phase 2), Spring Boot API (Phase 3).
-- Backlog: a browser test of the web UI in CI (needs a tool such as Playwright, compared in an ADR first), learned embedding models, product quantization, example applications, a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), a metadata index for filters, replication. Phase 4 holds the write stall, keyword search speed, the latency floor, and faster scans.
+- Backlog: learned embedding models, product quantization, example applications, a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), replication. Phase 4 holds the write stall, keyword search speed, the latency floor, and faster scans. Phase 6 holds record browsing, a metadata index for filters, and a browser test in CI.
 - Dependencies: the core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver (`org.xerial:sqlite-jdbc`, from Phase 1). JSpecify annotations are compile-time only. Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 3 adds Spring Boot.
 
 ## 4. Phases
@@ -193,6 +193,20 @@ Decisions (ADR-0011):
 - No embedding model: text search uses keyword mode; vector search uses "more like this" or a pasted vector. `scripts/datasets/beir_to_jsonl.py` also writes each BEIR query with its vector.
 - Same origin: the service serves the UI files; the API key stays in `sessionStorage` and is sent with each `/v1` request.
 
+### Phase 6: Record browsing, metadata index, and a browser test (v0.6.0)
+
+Status: in progress. Scope chosen by the owner on 2026-12-14, after the `v0.5.0` release, from the backlog and the limits in ADR-0011.
+
+Work items:
+1. **Scroll endpoint:** page through the records of a collection in ID order, with an optional filter, in the core library and as `POST /v1/collections/{name}/records/scroll`. The Records page of the UI lists records page by page. Research first: the scroll and cursor APIs of Qdrant, Weaviate, and Chroma.
+2. **Metadata index for filters:** index metadata fields, so that a filtered search finds the matching rows without a decode of the metadata of each row. Research first: Qdrant payload indexes, Lucene doc values and points, and the Milvus scalar index.
+3. **Browser test in CI:** a CI job that runs the UI flow of lesson L31 in a browser. Research first: Playwright, Puppeteer, and Cypress, compared in an ADR before a new dependency.
+
+Acceptance:
+- Item 1: a scroll over all pages returns each live record once, in ID order, with and without a filter, also during writes, flushes, and compactions (test against the records written). The UI lists records page by page.
+- Item 2: on SIFT-1M with a filter that keeps 1% of the records, filtered exact search is at least 5 times faster than now (72.6 ms), with the same results; results are unchanged for all filters (test against brute force).
+- Item 3: CI runs the UI flow (create, load, search, records, delete) in a browser on each push, and fails on a defect such as the favicon 401 of lesson L31.
+
 ## 5. Build and CI
 
 - Build tool: Maven. `maven.compiler.release` = 25.
@@ -297,3 +311,4 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-08 | Phase 5 done: web UI (ADR-0011), `vectordb.ui-dir`, service settings in `/actuator/info`, `scripts/run.sh ui` and `ui-dev`, BEIR-to-JSON-Lines script, CI `ui` job; tested end to end in headless Chrome. |
 | 2026-12-08 | Search check after Phase 5: SciFact (5,183) and NFCorpus (3,633) loaded through the UI; `scripts/eval/http_search_check.py` added; P@1 and recall@10 per mode in ADR-0011 (lessons L31, L32). |
 | 2026-12-14 | `v0.5.0` released (tag and GitHub release with the server JAR and the web UI build), as the owner asked. |
+| 2026-12-14 | Version `0.6.0-SNAPSHOT`. Phase 6 added with three items chosen by the owner: a scroll endpoint, a metadata index for filters, and a browser test of the UI in CI. |
