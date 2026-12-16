@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -75,10 +76,11 @@ final class SegmentSearch {
     List<Candidate> graphHits = new ArrayList<>();
     float[] block = new float[VectorCollection.BLOCK_ROWS];
     for (SegmentView v : snapshot.segments()) {
+      SegmentFilter f = filter == null ? null : SegmentFilter.of(v, filter);
       HnswGraph graph = v.segment().graph();
       boolean useGraph = graph != null && v.segment().rows() >= hnsw.minRows();
-      if (!useGraph || !searchGraph(v, Objects.requireNonNull(graph), graphHits)) {
-        scan(v, pool, block);
+      if (!useGraph || !searchGraph(v, Objects.requireNonNull(graph), f, graphHits)) {
+        scan(v, f, pool, block);
       }
     }
 
@@ -101,20 +103,20 @@ final class SegmentSearch {
    *
    * @return false when the segment must be scanned exactly instead
    */
-  private boolean searchGraph(SegmentView v, HnswGraph graph, List<Candidate> out)
+  private boolean searchGraph(
+      SegmentView v, HnswGraph graph, @Nullable SegmentFilter f, List<Candidate> out)
       throws IOException {
     Segment seg = v.segment();
     QueryScorer scorer = row -> seg.score(query, queryNormSq, distance, row);
     int ef = hnsw.efSearch();
-    if (filter == null) {
+    if (f == null) {
       HnswSearcher.Result r = HnswSearcher.search(graph, scorer, v::isLive, k, ef);
       for (int i = 0; i < Math.min(r.size(), k); i++) {
         out.add(Candidate.ofRow(r.scores()[i], v, r.nodes()[i]));
       }
       return true;
     }
-    FilteredGraphQuery q =
-        new FilteredGraphQuery(v, graph, scorer, k, ef, filter, sampleSelectivity(v, filter));
+    FilteredGraphQuery q = new FilteredGraphQuery(v, graph, scorer, k, ef, f);
     try {
       return hnsw.filterStrategy().graphFilter().search(q, out);
     } catch (UncheckedIOException e) {
@@ -122,11 +124,21 @@ final class SegmentSearch {
     }
   }
 
-  /** Exact scan of one segment into {@code pool}: float32 scores, or int8 scores for rerank. */
-  private void scan(SegmentView v, PriorityQueue<Candidate> pool, float[] block)
+  /**
+   * Exact scan of one segment into {@code pool}: float32 scores, or int8 scores for rerank. With a
+   * filter that the metadata index answers, only the index rows are scored: measured, this is
+   * faster than the block scan up to 50% selectivity and equal at 90% (`metadata-index.md`).
+   */
+  private void scan(
+      SegmentView v, @Nullable SegmentFilter f, PriorityQueue<Candidate> pool, float[] block)
       throws IOException {
     Segment seg = v.segment();
     Int8Query prepared = int8 && seg.hasCodes() ? seg.prepareInt8(query) : null;
+    BitSet candidates = f == null ? null : f.candidates();
+    if (f != null && candidates != null) {
+      scanRows(v, f, candidates, prepared, pool, block);
+      return;
+    }
     int rows = seg.rows();
     for (int start = 0; start < rows; start += block.length) {
       int n = Math.min(block.length, rows - start);
@@ -141,11 +153,45 @@ final class SegmentSearch {
         if (!v.isLive(row) || (pool.size() == poolSize && s <= pool.peek().score())) {
           continue;
         }
-        if (filter != null && !filter.test(MetadataCodec.decode(seg.metadataBytes(row)))) {
+        if (f != null && !matches(f, row)) {
           continue;
         }
         Candidate.offer(pool, poolSize, Candidate.ofRow(s, v, row));
       }
+    }
+  }
+
+  /** Scores only the live rows in {@code rows} that pass the filter. */
+  private void scanRows(
+      SegmentView v,
+      SegmentFilter f,
+      BitSet rows,
+      @Nullable Int8Query prepared,
+      PriorityQueue<Candidate> pool,
+      float[] block)
+      throws IOException {
+    Segment seg = v.segment();
+    for (int row = rows.nextSetBit(0); row >= 0; row = rows.nextSetBit(row + 1)) {
+      if (!v.isLive(row) || !matches(f, row)) {
+        continue;
+      }
+      if (prepared != null) {
+        seg.scoreRowsInt8(prepared, queryNormSq, distance, row, 1, block);
+      } else {
+        seg.scoreRows(query, queryNormSq, distance, row, 1, block);
+      }
+      float s = block[0];
+      if (pool.size() < poolSize || s > pool.peek().score()) {
+        Candidate.offer(pool, poolSize, Candidate.ofRow(s, v, row));
+      }
+    }
+  }
+
+  private static boolean matches(SegmentFilter f, int row) throws IOException {
+    try {
+      return f.matches(row);
+    } catch (UncheckedIOException e) {
+      throw e.getCause();
     }
   }
 
@@ -179,26 +225,6 @@ final class SegmentSearch {
 
   private static PriorityQueue<Candidate> minHeap() {
     return new PriorityQueue<>(Comparator.comparingDouble(Candidate::score));
-  }
-
-  /**
-   * Fraction of a sample of live rows that pass {@code filter}. The sample is random with a seed
-   * per segment, so it is repeatable; a fixed stride would alias with periodic data (lesson L22).
-   */
-  private static double sampleSelectivity(SegmentView v, Predicate<Map<String, Object>> filter)
-      throws IOException {
-    Segment seg = v.segment();
-    int live = 0;
-    int pass = 0;
-    for (int row : sampleRows(seg.rows(), FILTER_SAMPLE_ROWS, seg.id())) {
-      if (v.isLive(row)) {
-        live++;
-        if (filter.test(MetadataCodec.decode(seg.metadataBytes(row)))) {
-          pass++;
-        }
-      }
-    }
-    return live == 0 ? 0 : (double) pass / live;
   }
 
   /** {@code n} rows drawn uniformly (with replacement) from {@code rows}, or all when fewer. */

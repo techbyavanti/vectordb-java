@@ -109,6 +109,7 @@ scripts/run.sh bench <Report> [args] [--docker]      # one report into benchmark
 | `ColdReadReport` | `--datasets sift-128-euclidean` (macOS) | Search with an empty page cache |
 | `AnnReport` | `--datasets sift-128-euclidean,glove-100-angular,fiqa-768-bge-base-en-v1.5` | HNSW recall against latency |
 | `FilterReport` | `--datasets sift-128-euclidean` | Filtered search strategies |
+| `MetadataIndexReport` | `--datasets sift-128-euclidean` | Filtered search with and without the metadata index, in one run |
 | `KeywordPruningReport` | `--datasets scifact,nfcorpus,fiqa` | Keyword search speed and quality, v0.3.0 query against the current one |
 | `HybridReport` | `--datasets scifact,nfcorpus,fiqa,hybrid-smoke` | Vector, keyword, and hybrid quality |
 | `ScanKernelReport` | `--rounds 200` | Scan loops (scalar and Vector API, float32 and int8), round-robin in one JVM |

@@ -44,7 +44,7 @@ Sources read on 2026-12-08:
 3. **API key.** The user types the key once. The UI keeps it in `sessionStorage`, so it is removed when the tab closes, and sends it in `X-API-Key`. The key is never written to the console history.
 4. **Service settings.** `/actuator/info` shows the service version and the limits: largest batch, largest `k`, largest request body. These values are not secret. The UI reads them to size its upload batches and to show the settings. The `/v1` API does not change.
 5. **Pages.**
-   - **Collections:** list, create, describe, delete (the user types the name to confirm), flush, and compact.
+   - **Collections:** list, create (with optional indexed fields for filters, ADR-0004 decision 7), describe, delete (the user types the name to confirm), flush, and compact.
    - **Load:** a JSON Lines file with one record per line (`id`, `vector`, `metadata`, `text`), sent in batches of up to the service limit, with progress and a stop button.
    - **Search:** vector, keyword, and hybrid modes; `k`; a JSON filter in the ADR-0009 syntax; fusion settings; results with scores and metadata; "more like this" (vector search with a result's stored vector).
    - **Records:** a list of records in ID order, page by page, with a filter (the scroll endpoint of ADR-0009); get by ID (vector, metadata, text); delete.

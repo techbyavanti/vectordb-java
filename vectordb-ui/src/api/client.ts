@@ -89,8 +89,14 @@ export class Client {
     return this.call("GET", `/v1/collections/${enc(name)}`);
   }
 
-  createCollection(name: string, dim: number, metric: Metric, storage: Storage): Promise<Collection> {
-    return this.call("PUT", `/v1/collections/${enc(name)}`, { dim, metric, storage });
+  createCollection(
+    name: string,
+    dim: number,
+    metric: Metric,
+    storage: Storage,
+    indexedFields: string[],
+  ): Promise<Collection> {
+    return this.call("PUT", `/v1/collections/${enc(name)}`, { dim, metric, storage, indexedFields });
   }
 
   deleteCollection(name: string): Promise<unknown> {

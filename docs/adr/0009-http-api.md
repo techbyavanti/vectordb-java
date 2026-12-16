@@ -44,7 +44,7 @@ Sources read on 2026-12-07: the Qdrant OpenAPI file (`docs/redoc/master/openapi.
 | `POST /v1/collections/{name}/compact` | 200, `{"compactions": n}` |
 
 - Collection names match `[a-z0-9][a-z0-9_-]{0,63}`. A name is also a directory name under the data directory, so the pattern also prevents path traversal.
-- Create with `PUT` as Qdrant does: the client names the resource. A second `PUT` with the same name is a conflict, not an update, because dimension, metric, and storage cannot change.
+- Create with `PUT` as Qdrant does: the client names the resource. The body has `dim`, `metric`, optional `storage`, and optional `indexedFields` (metadata fields with an index for filters, at most 32; ADR-0004 decision 7). A second `PUT` with the same name is a conflict, not an update, because dimension, metric, storage, and indexed fields cannot change. A collection response lists its `indexedFields`.
 - Delete records with `POST .../delete`, as Qdrant and Chroma do: a `DELETE` with a body is not portable.
 - Scroll pages through the live records in ID order (keyset paging), as the Qdrant scroll and the Weaviate cursor do:
   - The body has `after` (the `next` value of the previous page; absent for the first page), `limit`, an optional `filter`, and `withVectors` (default false, as in Qdrant, because vectors make a page large).

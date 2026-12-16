@@ -136,7 +136,7 @@ public final class FilterReport {
     return all;
   }
 
-  private static double recall(List<List<Hit>> exact, List<List<Hit>> got, int k) {
+  static double recall(List<List<Hit>> exact, List<List<Hit>> got, int k) {
     double found = 0;
     for (int q = 0; q < exact.size(); q++) {
       List<Hit> want = exact.get(q);

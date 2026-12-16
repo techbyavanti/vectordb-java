@@ -16,7 +16,7 @@ Chroma (GitHub `chroma-core/chroma`, `chromadb/migrations/metadb`) keeps vector-
 - An FTS5 table over string values. A later migration changed its tokenizer to trigram.
 - Numbered migration files. One migration converts the sequence number from an 8-byte `BLOB` to `INTEGER`.
 
-What this project takes from it: numbered schema migrations, sequence numbers as `INTEGER` from the start, and, for Phase 2, the typed key-value table with partial indexes as the first option for SQL filters.
+What this project takes from it: numbered schema migrations and sequence numbers as `INTEGER` from the start. Its SQL filter tables are not used (decision 7).
 
 ## Decision
 
@@ -46,19 +46,19 @@ What this project takes from it: numbered schema migrations, sequence numbers as
    - One transaction per drain (ADR-0001 decision 1): with durability "per request", one batch; with "per interval", all batches since the last drain. The transaction is all or nothing.
    - An upsert or a delete changes a row only when its sequence number is higher than the stored one. Neither changes the flushed location. A full, in-order replay of the WAL therefore gives the same table, however much of it was already applied.
    - A flush or a compaction writes the record locations in the manifest transaction. A location applies only when the stored flushed version is not newer. The same transaction removes the deleted rows at or below the new flushed sequence number.
-7. **Metadata filters:** in Phase 1, search evaluates filters in Java on decoded metadata. Phase 2 measures SQL filters (a Chroma-style typed key-value table, or JSON expression indexes) and decides.
+7. **Metadata filters:** search evaluates filters in Java, per segment row. For indexed fields, each segment has an in-memory metadata index that gives the matching rows (ADR-0004 decision 7). SQL filters are not used: search works on segment rows, so a SQL result would need a join from record IDs to segment rows for each query, and a typed key-value table would add one row per metadata key to every write.
 8. **Native access:** the driver loads a native library. JDK 24 and later warn about this unless the JVM runs with `--enable-native-access=ALL-UNNAMED`. Tests run with this flag. Applications that use the core must set it.
 
 ## Consequences
 
 - Each drain causes one SQLite transaction without a sync (0.13 ms measured). A write with durability "per request" therefore costs one full sync, the WAL `force`, not two.
-- The metadata column is not readable by SQL. SQL filters need a separate index (decision 7).
+- The metadata column is not readable by SQL. Filters use the metadata in the segment files and the segment metadata index (decision 7).
 - SQLite allows one writer at a time. Writes are serialized per collection. This is acceptable for version 1.
 - Vectors stay out of SQLite (ADR-0001). The location links each record to its vector.
 
 ## Alternatives considered
 
-- **Metadata as JSON text.** Readable by SQL, but JSON has one number type, so `Integer` and `Long`, or `Float` and `Double`, come back as a different type after recovery, and `Filters.equal` then gives a different result. Rejected for the stored copy. JSON indexes remain an option for Phase 2 filters.
+- **Metadata as JSON text.** Readable by SQL, but JSON has one number type, so `Integer` and `Long`, or `Float` and `Double`, come back as a different type after recovery, and `Filters.equal` then gives a different result. Rejected for the stored copy.
 - **`synchronous=FULL` for every transaction.** Simple, but with `fullfsync=ON` each "per request" write would cost two full syncs (WAL and SQLite), about 8 ms. Records-table batches can be written again from the WAL, so their sync adds nothing. Rejected.
 - **`synchronous=FULL` with `fullfsync` off (the SQLite default).** On macOS, a manifest commit could then be lost in a power loss after the old WAL files are deleted. Rejected.
 - **Write SQLite before the WAL force.** In "per interval" mode, the records table could then hold a write that the WAL lost in a crash. Rejected (decision 6).

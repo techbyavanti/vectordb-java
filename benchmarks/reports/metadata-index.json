@@ -1,0 +1,248 @@
+{
+  "title" : "Filtered search with a metadata index",
+  "generated" : "2026-12-14T23:15:42.931901Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 10240,
+    "jvm_args" : [ "-Xmx10g", "--enable-native-access=ALL-UNNAMED", "--add-modules=jdk.incubator.vector" ]
+  },
+  "params" : {
+    "dataset" : "sift-128-euclidean",
+    "rows" : 1000000,
+    "k" : 10,
+    "queries" : 300,
+    "warmup queries" : 50,
+    "efSearch" : 100,
+    "minRows (smallest graph segment)" : 5000,
+    "open of the collection, with the index build of all segments (ms)" : 1478.989791
+  },
+  "results" : [ {
+    "filter keeps %" : 1,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 1.326375,
+    "p95 ms" : 3.251958
+  }, {
+    "filter keeps %" : 1,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 36.05075,
+    "p95 ms" : 58.421875
+  }, {
+    "filter keeps %" : 1,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 1.32125,
+    "p95 ms" : 1.912125
+  }, {
+    "filter keeps %" : 1,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 35.908167,
+    "p95 ms" : 45.711791
+  }, {
+    "filter keeps %" : 2,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 2.485458,
+    "p95 ms" : 3.549791
+  }, {
+    "filter keeps %" : 2,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 32.771291,
+    "p95 ms" : 44.335375
+  }, {
+    "filter keeps %" : 2,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 2.551,
+    "p95 ms" : 3.877542
+  }, {
+    "filter keeps %" : 2,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 36.489792,
+    "p95 ms" : 47.4055
+  }, {
+    "filter keeps %" : 5,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 3.860916,
+    "p95 ms" : 6.946458
+  }, {
+    "filter keeps %" : 5,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 31.42075,
+    "p95 ms" : 41.701667
+  }, {
+    "filter keeps %" : 5,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 6.147,
+    "p95 ms" : 9.074292
+  }, {
+    "filter keeps %" : 5,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 0.9996666666666667,
+    "p50 ms" : 33.962125,
+    "p95 ms" : 49.304167
+  }, {
+    "filter keeps %" : 10,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 6.148708,
+    "p95 ms" : 9.031625
+  }, {
+    "filter keeps %" : 10,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 31.137542,
+    "p95 ms" : 36.1445
+  }, {
+    "filter keeps %" : 10,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 9.963916,
+    "p95 ms" : 13.340083
+  }, {
+    "filter keeps %" : 10,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 0.9996666666666667,
+    "p50 ms" : 26.339541,
+    "p95 ms" : 39.018625
+  }, {
+    "filter keeps %" : 15,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 8.378209,
+    "p95 ms" : 11.759041
+  }, {
+    "filter keeps %" : 15,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 30.957125,
+    "p95 ms" : 37.315208
+  }, {
+    "filter keeps %" : 15,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 0.9993333333333333,
+    "p50 ms" : 10.997958,
+    "p95 ms" : 13.503167
+  }, {
+    "filter keeps %" : 15,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 0.9993333333333333,
+    "p50 ms" : 17.04725,
+    "p95 ms" : 26.469125
+  }, {
+    "filter keeps %" : 20,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 10.351333,
+    "p95 ms" : 16.005917
+  }, {
+    "filter keeps %" : 20,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 30.997667,
+    "p95 ms" : 41.869042
+  }, {
+    "filter keeps %" : 20,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 0.999,
+    "p50 ms" : 8.5315,
+    "p95 ms" : 12.975375
+  }, {
+    "filter keeps %" : 20,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 0.999,
+    "p50 ms" : 14.064417,
+    "p95 ms" : 22.949708
+  }, {
+    "filter keeps %" : 50,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 20.740792,
+    "p95 ms" : 27.839125
+  }, {
+    "filter keeps %" : 50,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 31.01025,
+    "p95 ms" : 38.583417
+  }, {
+    "filter keeps %" : 50,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 0.9956666666666667,
+    "p50 ms" : 4.750334,
+    "p95 ms" : 6.109833
+  }, {
+    "filter keeps %" : 50,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 0.9956666666666667,
+    "p50 ms" : 5.666416,
+    "p95 ms" : 8.970208
+  }, {
+    "filter keeps %" : 90,
+    "strategy" : "EXACT",
+    "filter" : "index",
+    "recall@10" : 1.0,
+    "p50 ms" : 30.962625,
+    "p95 ms" : 33.07025
+  }, {
+    "filter keeps %" : 90,
+    "strategy" : "EXACT",
+    "filter" : "no index",
+    "recall@10" : 1.0,
+    "p50 ms" : 30.485167,
+    "p95 ms" : 31.865375
+  }, {
+    "filter keeps %" : 90,
+    "strategy" : "AUTO",
+    "filter" : "index",
+    "recall@10" : 0.9923333333333333,
+    "p50 ms" : 3.507084,
+    "p95 ms" : 4.828291
+  }, {
+    "filter keeps %" : 90,
+    "strategy" : "AUTO",
+    "filter" : "no index",
+    "recall@10" : 0.9923333333333333,
+    "p50 ms" : 3.266542,
+    "p95 ms" : 6.904458
+  } ],
+  "notes" : [ "Metadata bucket = row % 100, an indexed field; the filter bucket < p keeps p% of the rows and does not depend on the vectors.", "index = Filters.lessThan, which the metadata index answers; no index = a lambda with the same result, which decodes the metadata of rows. Both run on the same collection, query by query in turn.", "Reference: EXACT without the index. recall@k counts a hit when it is in the exact top k or its score is at least the exact k-th score (ties)." ]
+}

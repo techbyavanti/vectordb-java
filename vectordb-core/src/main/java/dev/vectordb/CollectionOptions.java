@@ -1,7 +1,10 @@
 package dev.vectordb;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Tuning options of a {@link DurableCollection}. Immutable and thread-safe.
@@ -17,6 +20,8 @@ import java.util.Objects;
  * @param syncInterval with {@link Durability#INTERVAL}: the time between two background drains
  * @param hnsw the approximate index of large segments (ADR-0004)
  * @param compaction where compactions run; {@link Compaction#BACKGROUND} by default
+ * @param indexedFields metadata fields with an index for filters (ADR-0004 decision 7); fixed when
+ *     the collection is created. Empty by default.
  */
 public record CollectionOptions(
     int memtableLimit,
@@ -26,7 +31,8 @@ public record CollectionOptions(
     Durability durability,
     Duration syncInterval,
     HnswOptions hnsw,
-    Compaction compaction) {
+    Compaction compaction,
+    Set<String> indexedFields) {
   /** Default rerank oversample factor (ADR-0005; set by the Phase 1 measurement). */
   public static final int DEFAULT_OVERSAMPLE = 4;
 
@@ -53,6 +59,12 @@ public record CollectionOptions(
     }
     Objects.requireNonNull(hnsw, "hnsw");
     Objects.requireNonNull(compaction, "compaction");
+    indexedFields = Collections.unmodifiableSet(new TreeSet<>(indexedFields));
+    for (String field : indexedFields) {
+      if (field.isEmpty() || field.indexOf('\n') >= 0) {
+        throw new IllegalArgumentException("an indexed field name must be one non-empty line");
+      }
+    }
   }
 
   /** Float32, per-request options with the given memtable limit and segments per tier. */
@@ -65,7 +77,8 @@ public record CollectionOptions(
         Durability.REQUEST,
         DEFAULT_SYNC_INTERVAL,
         HnswOptions.DEFAULT,
-        Compaction.BACKGROUND);
+        Compaction.BACKGROUND,
+        Set.of());
   }
 
   /** Float32 options with the given memtable limit and 8 segments per tier. */
@@ -92,7 +105,8 @@ public record CollectionOptions(
         durability,
         syncInterval,
         hnsw,
-        compaction);
+        compaction,
+        indexedFields);
   }
 
   /** These options with another durability and sync interval. */
@@ -105,7 +119,8 @@ public record CollectionOptions(
         newDurability,
         newSyncInterval,
         hnsw,
-        compaction);
+        compaction,
+        indexedFields);
   }
 
   /** These options with other HNSW settings. */
@@ -118,7 +133,8 @@ public record CollectionOptions(
         durability,
         syncInterval,
         newHnsw,
-        compaction);
+        compaction,
+        indexedFields);
   }
 
   /** These options with another compaction mode. */
@@ -131,6 +147,21 @@ public record CollectionOptions(
         durability,
         syncInterval,
         hnsw,
-        newCompaction);
+        newCompaction,
+        indexedFields);
+  }
+
+  /** These options with another set of indexed metadata fields. */
+  public CollectionOptions withIndexedFields(Set<String> fields) {
+    return new CollectionOptions(
+        memtableLimit,
+        segmentsPerTier,
+        storage,
+        oversample,
+        durability,
+        syncInterval,
+        hnsw,
+        compaction,
+        fields);
   }
 }

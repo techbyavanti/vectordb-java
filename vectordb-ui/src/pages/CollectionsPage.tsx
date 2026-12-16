@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { METRICS, STORAGES } from "../api/types";
 import type { Metric, Storage } from "../api/types";
 import { ErrorBox, Section, useAction } from "../components/common";
+import { parseFieldList } from "../lib/fields";
 import type { PageProps } from "./PageProps";
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/; // CollectionNames.PATTERN on the server
@@ -30,6 +31,7 @@ export function CollectionsPage({ client, collections, collection, select, refre
                 <th className="num">Dim</th>
                 <th>Metric</th>
                 <th>Storage</th>
+                <th>Indexed fields</th>
                 <th className="num">Records</th>
               </tr>
             </thead>
@@ -48,6 +50,7 @@ export function CollectionsPage({ client, collections, collection, select, refre
                   <td className="num">{c.dim}</td>
                   <td>{c.metric}</td>
                   <td>{c.storage}</td>
+                  <td>{(c.indexedFields ?? []).join(", ") || <span className="muted">none</span>}</td>
                   <td className="num">{c.records.toLocaleString()}</td>
                 </tr>
               ))}
@@ -66,6 +69,7 @@ function CreateForm({ client, select, refresh }: Pick<PageProps, "client" | "sel
   const [dim, setDim] = useState("768");
   const [metric, setMetric] = useState<Metric>("cosine");
   const [storage, setStorage] = useState<Storage>("float32");
+  const [fields, setFields] = useState("");
   const action = useAction();
 
   async function submit(e: FormEvent) {
@@ -74,7 +78,7 @@ function CreateForm({ client, select, refresh }: Pick<PageProps, "client" | "sel
       if (!NAME_PATTERN.test(name)) {
         throw new Error("name: lowercase letters, digits, '_' and '-', at most 64, starting with a letter or digit");
       }
-      return client.createCollection(name, Number(dim), metric, storage);
+      return client.createCollection(name, Number(dim), metric, storage, parseFieldList(fields));
     });
     if (created) {
       await refresh();
@@ -109,6 +113,10 @@ function CreateForm({ client, select, refresh }: Pick<PageProps, "client" | "sel
               <option key={s}>{s}</option>
             ))}
           </select>
+        </label>
+        <label>
+          Indexed fields (optional)
+          <input value={fields} onChange={(e) => setFields(e.target.value)} placeholder="year, lang" />
         </label>
         <button type="submit" className="primary" disabled={action.busy}>
           Create

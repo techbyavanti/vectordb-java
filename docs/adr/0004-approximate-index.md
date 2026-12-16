@@ -1,6 +1,6 @@
 # ADR-0004: Approximate index (HNSW) and filtered search
 
-Status: Accepted. Phase 2 measurements set the default parameters and the filter thresholds.
+Status: Accepted. Phase 2 measurements set the default parameters and the filter thresholds; Phase 6 added the metadata index (decision 7).
 Date: 2026-12-07
 
 ## Context
@@ -9,7 +9,7 @@ Exact search compares the query with every record, so its cost grows linearly wi
 
 ## Open-source designs compared
 
-Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md`; Lucene `util/hnsw/HnswGraphBuilder.java`, `util/hnsw/HnswGraphSearcher.java`, `codecs/lucene99/Lucene99HnswVectorsFormat.java`, and `search/AbstractKnnVectorQuery.java`; the JVector README and `GraphIndexBuilder` examples; the Qdrant indexing and query-planning documentation; the Weaviate filtering documentation.
+Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md`; Lucene `util/hnsw/HnswGraphBuilder.java`, `util/hnsw/HnswGraphSearcher.java`, `codecs/lucene99/Lucene99HnswVectorsFormat.java`, and `search/AbstractKnnVectorQuery.java`; the JVector README and `GraphIndexBuilder` examples; the Qdrant indexing and query-planning documentation; the Weaviate filtering documentation. For the metadata index, read on 2026-12-14: Qdrant `lib/segment/src/index/hnsw_index/hnsw/read_view/dispatch.rs` (cardinality plan) and `lib/segment/src/types.rs` (`PayloadSchemaType`); Weaviate `usecases/schema/class.go` (`setPropertyDefaultIndexing`); the Milvus scalar index types (`internal/util/indexparamcheck`); Lucene `search/IndexOrDocValuesQuery.java`.
 
 | Topic | hnswlib | Lucene | JVector | This project |
 |---|---|---|---|---|
@@ -29,7 +29,17 @@ Filtered search:
 | Lucene | Exact: the filter is a bit set with a cost | Exact search when the cost is at most k; else graph search with `acceptOrds` and a visit limit of cost + 1; exact search when it reaches the limit |
 | Qdrant | Estimated from the payload index | Full scan below `full_scan_threshold` (10,000 KB of vectors); else filterable HNSW |
 | Weaviate | From the inverted index | ACORN (default since 1.34); flat search below `flatSearchCutOff` |
-| This project | No metadata index: estimated from a random sample of 256 rows per segment | Exact scan below 3% sampled selectivity; else in-graph filtering with a visit limit of rows / 4 and an exact fallback (measured, decision 6) |
+| This project | Exact from the metadata index of the segment for indexed fields (decision 7); else estimated from a random sample of 256 rows | Exact scan below 15% (index) or 3% (sample); else in-graph filtering with a visit limit of rows / 4 and an exact fallback (measured, decisions 6 and 7) |
+
+Metadata index:
+
+| Project | Which fields | Structure | Where | Plan |
+|---|---|---|---|---|
+| Qdrant | Fields the user indexes on purpose (`create_field_index`), with a type: keyword, integer, float, bool, geo, text, datetime, uuid | Per type: map from value to points, numeric ranges | Per segment, in memory or on disk | Cardinality (min, expected, max) from the index: full scan below `full_scan_threshold`, graph above it, a sample between |
+| Weaviate | Every property by default (`indexFilterable = true`) | Inverted index with roaring bitmaps | Per shard, on disk | Flat search below `flatSearchCutOff`, else ACORN |
+| Milvus | Fields the user indexes (`INVERTED`, `STL_SORT`, `BITMAP`, `Trie`) | One structure per index type | Per segment | Bitset from the scalar filter, then vector search |
+| Lucene | Every indexed field | Terms (postings) and points (BKD tree), plus doc values | Per segment, on disk | `IndexOrDocValuesQuery`: the index leads when it is cheaper, doc values check otherwise |
+| This project | Fields named when the collection is created (`indexedFields`) | Strings and booleans: value to sorted rows; numbers: sorted values with their rows | Per segment, in memory, built from the segment metadata on first use | Exact count from the index; scan of the index rows below 15%, graph above |
 
 ## Decision
 
@@ -50,12 +60,18 @@ Filtered search:
 4. **Build:** nodes are inserted in row order. The level of a node is `floor(-ln(U) * (1 / ln M))` with a `SplittableRandom` of seed 42. Each insertion descends with a beam of 1 to its level, then searches each lower level with a beam of `efConstruction`, selects neighbors with the diversity rule, and adds back links. The build keeps the score of each link, so a full neighbor list is pruned without new scores for the existing links. Scores use the float32 vectors and the collection metric (higher is better; L2 uses the negative squared distance).
 5. **Search:** descend with a beam of 1 from the entry node to level 1, then search level 0 with a beam of `max(efSearch, k)`. Rows that are deleted, or that have a pending tombstone, are traversed but not collected. Graph results have exact float32 scores, so int8 rerank does not apply to them.
 6. **Filtered search** on a graph segment (`FilterStrategy`; small segments and the memtable are always scanned exactly). Each strategy is one `GraphFilter` class, held by its enum constant, so a new strategy does not change the search code (`SegmentSearch`):
-   - The filter is a Java predicate on decoded metadata, and there is no metadata index. So the selectivity is estimated from 256 rows drawn at random with a seed per segment (repeatable). A fixed stride was rejected: it aliased with periodic data (lesson L22).
+   - The filter is a Java predicate on decoded metadata. When the metadata index of the segment answers it (decision 7), the selectivity is the exact count of index rows. Otherwise it is estimated from 256 rows drawn at random with a seed per segment (repeatable). A fixed stride was rejected: it aliased with periodic data (lesson L22).
    - `EXACT`: scan every row; decode metadata only for rows that can enter the top k. Its cost does not depend on the selectivity.
    - `IN_GRAPH`: traverse the graph, collect only live matching rows. It stops after scoring `rows / 4` rows, because one visit (a random vector read and a metadata decode) costs several sequential scan rows; then, or when it finds fewer matches than expected, the segment is scanned exactly (as Lucene falls back).
    - `POST_FILTER`: graph search for `1.5 * k / selectivity` live rows, then filter them; exact scan when fewer than k match.
-   - `AUTO` (default): `EXACT` when the sampled selectivity is below 3% or at most k rows are expected to match, else `IN_GRAPH`. Set by the measurement below.
-7. **Parameters recorded:** `M`, `efConstruction`, `efSearch`, `minRows`, the sweep range, the seed, and recall and latency for each setting, under `benchmarks/reports/`.
+   - `AUTO` (default): `EXACT` when the selectivity is below 3% (sampled) or 15% (index, decision 7), or at most k rows are expected to match, else `IN_GRAPH`. Set by the measurements below.
+7. **Metadata index** (Phase 6, `MetadataIndex`, `FieldIndex`, `SegmentFilter`):
+   - The fields are named when the collection is created (`CollectionOptions.indexedFields`, HTTP `indexedFields`), as in Qdrant and Milvus. They are stored in the collection settings and cannot change, so a field that holds unique text (a title) is indexed only on request. Weaviate's default (all fields) was rejected for an in-memory index: its memory grows with every field.
+   - Each segment builds its index once, from the metadata of its rows, on first use. The open of a collection and the merge thread build it in advance, outside the writer lock, so a merge adds no write stall. On SIFT-1M (1,000,000 rows, one numeric field) the open with the index build takes 1.48 s.
+   - Strings and booleans map to the sorted rows that hold each value. Numbers (as `double`, as `Filters` compares them) are sorted with their rows, so a range is two binary searches. Lists, maps, and NaN are not indexed; no equality or range filter matches them.
+   - `Filters` returns filters that can answer from the index (`IndexableFilter`): equality, `in`, the four range operators, `and` (intersection of the clauses that the index answers), and `or` (union, only when the index answers every clause). The answer is a bit set of rows and a flag: exact, or a superset that the filter checks again (an `and` with a clause on a field without an index; an integer equality above 2^53). Other predicates work as before, without the index.
+   - With an index answer, the selectivity is the exact count, and the exact scan scores only the index rows. Measured, that scan is faster than a block scan of all rows up to 50% selectivity and equal at 90%, so it is used at every selectivity. `AUTO` uses the exact scan below 15% when the index answers (measured crossover between 15% and 20%) and below 3% for a sampled filter.
+8. **Parameters recorded:** `M`, `efConstruction`, `efSearch`, `minRows`, the sweep range, the seed, and recall and latency for each setting, under `benchmarks/reports/`.
 
 ## Evaluation
 
@@ -137,7 +153,24 @@ Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, 
 
 - `EXACT` costs about 70 ms at every selectivity. `IN_GRAPH` is 1.9 to 9.5 times faster from 5% up, and slower below 2%, where it reaches its visit limit and then scans. AUTO follows the better of the two at every measured point.
 - `POST_FILTER` has the lowest p50 from 2% up, but its p95 is 50 to 62 ms from 2% to 20% (a segment with fewer than k matching candidates is scanned in full) and its recall is 0.976 to 0.989. AUTO does not use it. Post-filtering with an in-graph fallback instead of a full scan is in the backlog.
-- Filtered graph search costs more than unfiltered (9.3 ms at 50% against about 5 ms), because each visit decodes metadata. A metadata index would remove the sample and the decodes; it is part of the Phase 2 SQL-filter decision (ADR-0003 decision 7).
+- Filtered graph search costs more than unfiltered (9.3 ms at 50% against about 5 ms), because each visit decodes metadata. The metadata index (decision 7) removes the sample and the decodes for indexed fields.
+
+Metadata index: `benchmarks/reports/metadata-index.md` (SIFT-1M, 300 queries, metadata `bucket = row % 100` as an indexed field). Each query runs the filter `bucket < p` two ways on the same collection, one after the other: `Filters.lessThan`, which the index answers, and a lambda with the same result, which it cannot read. Reference: `EXACT` without the index. p50 in ms; recall@10 is the same for both filters in every row.
+
+| Filter keeps | EXACT, no index | EXACT, index | AUTO, no index | AUTO, index |
+|---|---|---|---|---|
+| 1% | 36.1 | 1.33 | 35.9 | 1.32 |
+| 2% | 32.8 | 2.49 | 36.5 | 2.55 |
+| 5% | 31.4 | 3.86 | 34.0 | 6.15 |
+| 10% | 31.1 | 6.15 | 26.3 | 9.96 |
+| 15% | 31.0 | 8.38 | 17.0 | 11.0 (graph) |
+| 20% | 31.0 | 10.4 | 14.1 | 8.53 (graph) |
+| 50% | 31.0 | 20.7 | 5.67 | 4.75 (graph) |
+| 90% | 30.5 | 31.0 | 3.27 | 3.51 (graph) |
+
+- At 1%, AUTO with the index is 27 times faster than without it (1.32 against 35.9 ms), at recall 1.000. The exact scan without an index now takes about 31 to 36 ms (it was about 70 ms in the Phase 2 table above) because of the scan kernels of ADR-0010.
+- The scan of the index rows is faster than the graph at 15% (8.38 against 11.0 ms) and slower at 20% (10.4 against 8.53 ms), so the `AUTO` limit with the index is 15%. At 15% the selectivity equals the limit, so `AUTO` used the graph.
+- Open item: at 5% and 10%, `AUTO` with the index (6.15 and 9.96 ms) is slower than `EXACT` with the index (3.86 and 6.15 ms), although both run the same scan of the index rows. The two strategies run in separate opens of the collection. The cause is not found yet.
 
 ## Consequences
 
@@ -148,6 +181,10 @@ Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, 
 - Tests: recall of the graph against exact search for all three metrics; deleted rows are never returned; the graph is the same for the same seed; neighbor counts stay within limits; the stored graph equals the built graph; a changed byte in the graph section is detected.
 
 ## Alternatives considered
+
+- **Metadata index in the segment file.** No build at open, and no memory for the index. It needs a new segment format version, a migration of old segments, and new crash tests. Deferred: the build at open takes 1.48 s for 1,000,000 rows.
+- **SQL filters in SQLite (a typed key-value table, as Chroma has).** A SQL result is a set of record IDs, and search works on segment rows, so each query would need a join from IDs to rows; each write would add one row per metadata key. Rejected (ADR-0003 decision 7).
+- **Index every metadata field (Weaviate's default).** No setting to choose, but an in-memory index then grows with every field, also with unique text. Rejected.
 
 - **IVF (clusters).** Simpler to build. Recall depends strongly on how many clusters are searched. Deferred.
 - **Product quantization.** Low memory, lower recall without rerank. Deferred.

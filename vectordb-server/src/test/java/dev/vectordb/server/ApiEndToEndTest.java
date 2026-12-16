@@ -114,6 +114,35 @@ class ApiEndToEndTest {
   }
 
   @Test
+  void indexedFieldsAreCreatedAndUsedByFilters() throws Exception {
+    send(
+            put("/v1/collections/indexed"),
+            "{\"dim\": 2, \"metric\": \"l2\", \"indexedFields\": [\"tag\", \"year\"]}")
+        .andExpect(status().isCreated())
+        .andExpect(jsonPath("$.indexedFields", contains("tag", "year")));
+    send(
+            put("/v1/collections/indexed/records"),
+            """
+            {"records": [
+              {"id": "a", "vector": [1, 0], "metadata": {"year": 2020, "tag": "x"}},
+              {"id": "b", "vector": [0, 1], "metadata": {"year": 2024, "tag": "y"}}
+            ]}
+            """)
+        .andExpect(status().isOk());
+    mvc.perform(post("/v1/collections/indexed/flush")).andExpect(status().isNoContent());
+    send(
+            post("/v1/collections/indexed/search"),
+            "{\"mode\": \"vector\", \"vector\": [1, 0], \"filter\": {\"year\": {\"$gte\": 2021}}}")
+        .andExpect(jsonPath("$.hits[*].id", contains("b")));
+    problem(
+        send(
+            put("/v1/collections/badindex"),
+            "{\"dim\": 2, \"metric\": \"l2\", \"indexedFields\": [\"\"]}"),
+        400,
+        "validation_failed");
+  }
+
+  @Test
   void scrollPagesThroughRecordsInIdOrder() throws Exception {
     createWithRecords("page");
     send(post("/v1/collections/page/records/scroll"), "{\"limit\": 2}")

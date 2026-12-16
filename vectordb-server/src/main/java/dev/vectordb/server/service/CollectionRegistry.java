@@ -15,6 +15,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
@@ -117,7 +118,8 @@ public class CollectionRegistry implements DisposableBean {
    *
    * @throws ServiceException {@link ErrorCode#COLLECTION_EXISTS} when it exists
    */
-  public void create(String name, int dim, Metric metric, VectorStorage storage)
+  public void create(
+      String name, int dim, Metric metric, VectorStorage storage, Set<String> indexedFields)
       throws IOException {
     checkName(name);
     synchronized (lifecycle) {
@@ -125,7 +127,8 @@ public class CollectionRegistry implements DisposableBean {
       if (open.containsKey(name) || Files.exists(dir)) {
         throw new ServiceException(ErrorCode.COLLECTION_EXISTS, "collection '" + name + "' exists");
       }
-      CollectionOptions o = options.withStorage(storage, options.oversample());
+      CollectionOptions o =
+          options.withStorage(storage, options.oversample()).withIndexedFields(indexedFields);
       open.put(name, DurableCollection.open(dir, dim, metric, o));
     }
   }

@@ -11,6 +11,7 @@ import dev.vectordb.server.config.VectordbProperties;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,7 +31,7 @@ class CollectionRegistryTest {
   @Test
   void collectionsAreReopenedAfterARestart() throws Exception {
     CollectionRegistry first = new CollectionRegistry(properties());
-    first.create("kept", 2, Metric.DOT, VectorStorage.FLOAT32);
+    first.create("kept", 2, Metric.DOT, VectorStorage.FLOAT32, Set.of("tag"));
     first.run("kept", c -> c.upsert(List.of(new VectorRecord("a", new float[] {1, 0}))));
     first.destroy();
 
@@ -39,6 +40,8 @@ class CollectionRegistryTest {
     assertEquals(List.of("kept"), second.names(), "invalid directory names are ignored");
     long size = second.call("kept", c -> c.size());
     assertEquals(1L, size);
+    Set<String> fields = second.call("kept", c -> c.options().indexedFields());
+    assertEquals(Set.of("tag"), fields, "indexed fields are stored with the collection");
     second.delete("kept");
     assertFalse(Files.exists(dataDir.resolve("kept")), "the directory is deleted");
     second.destroy();

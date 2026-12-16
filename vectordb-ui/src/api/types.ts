@@ -15,6 +15,8 @@ export interface Collection {
   metric: string;
   storage: string;
   records: number;
+  /** Metadata fields with an index for filters (ADR-0004 decision 7). */
+  indexedFields?: string[];
 }
 
 export interface VectorRecord {

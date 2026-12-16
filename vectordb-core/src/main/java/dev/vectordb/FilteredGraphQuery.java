@@ -3,29 +3,28 @@ package dev.vectordb;
 import dev.vectordb.index.HnswGraph;
 import dev.vectordb.index.HnswSearcher;
 import dev.vectordb.index.QueryScorer;
-import dev.vectordb.storage.MetadataCodec;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.function.Predicate;
 
 /**
  * One filtered query on one graph segment, as a {@link GraphFilter} sees it.
  *
  * @param scorer scores a row against the query, with float32 vectors
  * @param ef the search beam ({@code efSearch})
- * @param selectivity the fraction of sampled live rows that pass {@code filter}
+ * @param filter the filter on this segment, from the metadata index or the row metadata
  */
 record FilteredGraphQuery(
-    SegmentView view,
-    HnswGraph graph,
-    QueryScorer scorer,
-    int k,
-    int ef,
-    Predicate<Map<String, Object>> filter,
-    double selectivity) {
+    SegmentView view, HnswGraph graph, QueryScorer scorer, int k, int ef, SegmentFilter filter) {
+
+  /** Selectivity below which an exact scan of this segment is faster than the graph. */
+  double exactScanBelow() {
+    return filter.exactScanBelow();
+  }
+
+  /** The estimated fraction of rows that pass the filter. */
+  double selectivity() {
+    return filter.selectivity();
+  }
 
   int rows() {
     return view.segment().rows();
@@ -33,7 +32,7 @@ record FilteredGraphQuery(
 
   /** Rows expected to pass the filter, rounded up. */
   long expectedMatches() {
-    return (long) Math.ceil(selectivity * rows());
+    return (long) Math.ceil(selectivity() * rows());
   }
 
   /** True when {@code row} is live and passes the filter. */
@@ -48,11 +47,7 @@ record FilteredGraphQuery(
    *     checked exceptions)
    */
   boolean matches(int row) {
-    try {
-      return filter.test(MetadataCodec.decode(view.segment().metadataBytes(row)));
-    } catch (IOException e) {
-      throw new UncheckedIOException(e);
-    }
+    return filter.matches(row);
   }
 
   /**

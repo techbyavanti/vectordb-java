@@ -45,7 +45,8 @@ public class CollectionService {
         request.storage() == null
             ? VectorStorage.FLOAT32
             : VectorStorage.valueOf(request.storage().toUpperCase(Locale.ROOT));
-    registry.create(name, request.dim(), Metric.parse(request.metric()), storage);
+    registry.create(
+        name, request.dim(), Metric.parse(request.metric()), storage, request.indexedFieldSet());
     return describe(name);
   }
 
@@ -75,6 +76,7 @@ public class CollectionService {
         c.dim(),
         c.metric().name().toLowerCase(Locale.ROOT),
         c.options().storage().name().toLowerCase(Locale.ROOT),
-        c.size());
+        c.size(),
+        List.copyOf(c.options().indexedFields()));
   }
 }

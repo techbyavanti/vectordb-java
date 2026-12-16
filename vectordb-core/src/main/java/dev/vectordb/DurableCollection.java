@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -129,6 +130,7 @@ public final class DurableCollection implements Closeable {
   private static final String DIM_KEY = "dim";
   private static final String METRIC_KEY = "metric";
   private static final String STORAGE_KEY = "storage";
+  private static final String INDEXED_FIELDS_KEY = "indexed_fields";
 
   /** Durability of the last open; it tells recovery how the newest WAL file was written. */
   private static final String DURABILITY_KEY = "wal_durability";
@@ -252,16 +254,32 @@ public final class DurableCollection implements Closeable {
     int dim;
     Metric metric;
     VectorStorage storage;
+    Set<String> indexedFields;
     try (RecordStore store = RecordStore.open(db)) {
       try {
         dim = Integer.parseInt(requiredSetting(store, dir, DIM_KEY));
         metric = Metric.valueOf(requiredSetting(store, dir, METRIC_KEY));
         storage = VectorStorage.valueOf(store.setting(STORAGE_KEY).orElse("FLOAT32"));
+        indexedFields = storedIndexedFields(store);
       } catch (IllegalArgumentException e) {
         throw new IOException(dir + ": stored settings are not valid", e);
       }
     }
-    return open(dir, dim, metric, options.withStorage(storage, options.oversample()));
+    return open(
+        dir,
+        dim,
+        metric,
+        options.withStorage(storage, options.oversample()).withIndexedFields(indexedFields));
+  }
+
+  /** The indexed fields stored at creation; none for collections created before the setting. */
+  private static Set<String> storedIndexedFields(RecordStore store) throws IOException {
+    String value = store.setting(INDEXED_FIELDS_KEY).orElse("");
+    return value.isEmpty() ? Set.of() : Set.of(value.split("\n"));
+  }
+
+  private static String indexedFieldsSetting(Set<String> fields) {
+    return String.join("\n", fields);
   }
 
   private static String requiredSetting(RecordStore store, Path dir, String key)
@@ -286,6 +304,7 @@ public final class DurableCollection implements Closeable {
     DurableCollection c = null;
     try {
       checkSettings(store, dim, metric, options.storage());
+      checkIndexedFields(store, options.indexedFields());
       keywords = KeywordReader.open(dir.resolve(DB_FILE), KEYWORD_READERS);
       c =
           new DurableCollection(
@@ -299,6 +318,7 @@ public final class DurableCollection implements Closeable {
       if (options.durability() == Durability.INTERVAL) {
         c.startSyncer();
       }
+      c.buildIndexes();
       return c;
     } catch (IOException | RuntimeException e) {
       try {
@@ -351,6 +371,27 @@ public final class DurableCollection implements Closeable {
               + ", and "
               + storage
               + ". A change of storage needs a rebuild of the collection.");
+    }
+  }
+
+  /**
+   * Stores the indexed fields of a new collection, or checks them against the stored ones. They are
+   * fixed at creation, as Qdrant and Milvus create a field index on purpose.
+   */
+  private static void checkIndexedFields(RecordStore store, Set<String> fields) throws IOException {
+    Optional<String> stored = store.setting(INDEXED_FIELDS_KEY);
+    if (stored.isEmpty() && store.count() == 0 && store.readManifest().segments().isEmpty()) {
+      store.putSettings(Map.of(INDEXED_FIELDS_KEY, indexedFieldsSetting(fields)));
+      return;
+    }
+    Set<String> existing = storedIndexedFields(store);
+    if (!existing.equals(fields)) {
+      throw new IllegalArgumentException(
+          "collection has indexed fields "
+              + new TreeSet<>(existing)
+              + ", not "
+              + fields
+              + ". A change of indexed fields needs a rebuild of the collection.");
     }
   }
 
@@ -435,7 +476,8 @@ public final class DurableCollection implements Closeable {
           e.deleteGeneration() == 0
               ? DeletedRows.none(e.rows())
               : DeletedRows.read(dir, e.id(), e.deleteGeneration(), e.rows());
-      return new SegmentView(new SegmentRef(s, file), deleted, new BitSet());
+      return new SegmentView(
+          new SegmentRef(s, file, options.indexedFields()), deleted, new BitSet());
     } catch (IOException | RuntimeException ex) {
       s.close();
       throw ex;
@@ -1095,6 +1137,38 @@ public final class DurableCollection implements Closeable {
       if (!committed) {
         return;
       }
+      try {
+        buildIndexes(); // outside the writer lock, so that writes go on
+      } catch (IOException | RuntimeException e) {
+        recordFailure(e);
+        return;
+      }
+    }
+  }
+
+  /**
+   * Builds the metadata index of each segment that has none yet (ADR-0004 decision 7), so that the
+   * first filtered search does not wait for it. Takes no writer lock: it holds a snapshot.
+   */
+  private void buildIndexes() throws IOException {
+    if (options.indexedFields().isEmpty()) {
+      return;
+    }
+    Snapshot snap;
+    Lock read = state.readLock();
+    read.lock();
+    try {
+      snap = current;
+      snap.acquire();
+    } finally {
+      read.unlock();
+    }
+    try {
+      for (SegmentView v : snap.segments()) {
+        v.ref().index();
+      }
+    } finally {
+      snap.release();
     }
   }
 
