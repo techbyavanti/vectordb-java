@@ -80,6 +80,7 @@ Do not write an unfamiliar feature from scratch. First, search GitHub for open-s
 ## Build
 
 - Target: Java 25 (LTS). Full build: `mvn -B verify`. JDK-only checks: `./scripts/test.sh`.
-- `scripts/run.sh` runs the common tasks (build, test, start, stop, smoke, bench, data, embed), with `--docker` or without it. `docs/runbook.md` explains them. Keep the README short: details go to the runbook, the plan, or an ADR.
+- `scripts/run.sh` runs the common tasks (build, test, start, stop, smoke, bench, data, embed), with `--docker` or without it. `docs/runbook.md` explains them.
+- The README follows the layout of `techbyavanti/recommendation-engine`: summary, where to start, what the project shows, results, technology, run, repository map, documentation index, limitations. The reader documents in `docs/` (`ARCHITECTURE.md`, `DESIGN_DECISIONS.md`, `EVALUATION.md`, `ENGINEERING_PRACTICES.md`, `DATA.md`, `REFERENCES.md`, `PROJECT_STATE.md`) summarize the plan, the ADRs, and the reports and link to them. The plan and the ADRs stay the source of truth. When a decision, a result, or a count (tests, ADRs, lessons) changes, update the README and these documents in the same change. Step-by-step tasks go to the runbook.
 - Datasets: `scripts/run.sh data` (into `data/`, git-ignored).
 - Web UI (`vectordb-ui/`, ADR-0011): `cd vectordb-ui && npm test && npm run build` before you finish a UI change. The rules are in `docs/engineering-standards.md` section 5.
