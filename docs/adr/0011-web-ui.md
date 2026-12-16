@@ -87,7 +87,7 @@ Checked on 2026-12-08 with the service started by `scripts/run.sh start`. The pa
 - A text query in vector mode needs a vector from the user or from a stored record. Text search without a vector uses keyword mode.
 - Without an editor library, the console has no syntax highlighting or autocomplete.
 - The UI shows only what the API returns. It goes back to an earlier page of records with the `after` values that it keeps; it cannot go to a page by number.
-- The browser test is a manual check: CI runs the unit tests and the build of the UI, but no browser. A browser test in CI needs a test tool (for example Playwright) as a new dependency, compared in an ADR first. It is in the backlog.
+- CI runs the unit tests and the build of the UI, and a browser test of the UI flow against the Docker image (ADR-0012).
 
 ## Alternatives considered
 

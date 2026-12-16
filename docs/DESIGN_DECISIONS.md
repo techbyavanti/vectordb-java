@@ -31,7 +31,8 @@ An ADR shows only the current decision. Git keeps the history.
 | 11 | HTTP API under `/v1` with Problem Details and an API key | gRPC; GraphQL (Weaviate); the Qdrant filter syntax | JSON over HTTP is enough for the measured loads. The resource layout follows Qdrant; the filter syntax follows Chroma. | [0009](adr/0009-http-api.md) |
 | 12 | Scan kernels: integer int8 products, and a Vector API path loaded at run time | The Vector API as a requirement; a native library | The int8 scan is faster than float32 on warm data. The JVM needs `--add-modules jdk.incubator.vector` for the fast path. | [0010](adr/0010-scan-kernels.md) |
 | 13 | A React web UI served by the service at `/ui/`, on the same origin | Its own container with CORS; UI files in the server JAR | No CORS settings, and the Maven build stays JDK-only. The UI needs Node only to build. | [0011](adr/0011-web-ui.md) |
-| 14 | MIT license | Apache 2.0 | Short and permissive. MIT has no express patent grant; Apache 2.0 has one. | [0002](adr/0002-license-mit.md) |
+| 14 | A Playwright browser test in CI against the Docker image, with a CDP watch of every request | Puppeteer with Vitest; Cypress; a mocked API on the development server | The test checks the image that users run and fails on any failed request. CI downloads Chromium, and only Chromium is tested. | [0012](adr/0012-browser-test-in-ci.md) |
+| 15 | MIT license | Apache 2.0 | Short and permissive. MIT has no express patent grant; Apache 2.0 has one. | [0002](adr/0002-license-mit.md) |
 
 ## Decisions in more detail
 

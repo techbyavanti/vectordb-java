@@ -14,16 +14,18 @@
 #   status                Show whether the service is ready.
 #   logs                  Follow the service log.
 #   smoke                 Create a collection, write, search, and delete it (needs a running service).
+#   e2e                   Browser test of the web UI (Playwright): starts its own service with an API key
+#                         and an empty data folder on port $E2E_PORT, runs the test, and stops the service.
 #   bench <Report> [args] Run a report of vectordb-bench, for example: bench AnnReport --datasets sift-128-euclidean
 #   data [sets...]        Download datasets into data/ (default: sift-128-euclidean glove-100-angular scifact).
 #   embed [sets...]       Embed BEIR sets with BGE-base (default: scifact nfcorpus fiqa hybrid-smoke).
 #
 # --docker runs the command in Docker: build, package, and test in a Maven container; start, stop,
 # status, and logs with docker compose (the image contains the web UI); bench in a JDK container.
-# data, embed, ui, and ui-dev run locally only.
+# e2e with --docker tests the Docker image. data, embed, ui, and ui-dev run locally only.
 #
 # Environment: PORT (8080), VECTORDB_DATA_DIR (./data/collections, without Docker),
-# VECTORDB_API_KEY (empty: no authentication), HEAP (heap of bench reports, 10g).
+# VECTORDB_API_KEY (empty: no authentication), HEAP (heap of bench reports, 10g), E2E_PORT (18080).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -136,6 +138,35 @@ cmd_smoke() {
   esac
 }
 
+# Runs the browser test (ADR-0012) against a new service: the JAR with the built UI, or the Docker
+# image with --docker. The service gets a new API key and an empty data folder, and stops at the end.
+cmd_e2e() {
+  command -v npm >/dev/null || die "npm not found: install Node.js 24 or later"
+  PORT="${E2E_PORT:-18080}"
+  ready && die "a service already answers on port ${PORT}; set E2E_PORT to a free port"
+  local key="e2e-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  (cd vectordb-ui && npm ci --no-audit --no-fund && npx playwright install chromium)
+  if [ "$DOCKER" = 1 ]; then
+    # The trap runs after this function returns, so it names the project directly.
+    trap '[ $? = 0 ] || docker compose -p vectordb-e2e logs --tail 100; docker compose -p vectordb-e2e down -v' EXIT
+    PORT="$PORT" VECTORDB_API_KEY="$key" docker compose -p vectordb-e2e up -d --build --wait --wait-timeout 180
+  else
+    maven -q package -DskipTests
+    (cd vectordb-ui && npm run build)
+    local data
+    data="$(mktemp -d target/e2e-data.XXXXXX)"
+    VECTORDB_API_KEY="$key" VECTORDB_DATA_DIR="$data" nohup java "${JVM_FLAGS[@]}" -jar "$SERVER_JAR" \
+      --server.port="$PORT" --vectordb.ui-dir="$UI_DIR" >target/e2e-server.log 2>&1 &
+    local pid=$!
+    # wait returns the signal status of the stopped service; '|| true' keeps set -e from ending the trap.
+    trap "kill -TERM $pid 2>/dev/null || true; wait $pid 2>/dev/null || true; rm -rf '$data'" EXIT
+    for _ in $(seq 1 60); do ready && break; sleep 1; done
+    ready || die "the service did not become ready; see target/e2e-server.log"
+  fi
+  (cd vectordb-ui && VECTORDB_URL="$(url)" VECTORDB_API_KEY="$key" npx playwright test)
+  echo "ok: browser test passed"
+}
+
 cmd_bench() {
   [ $# -ge 1 ] || die "usage: scripts/run.sh bench <Report> [args]"
   local report="$1"; shift
@@ -172,7 +203,7 @@ cmd_embed() {
   echo "ok: embeddings in data/beir/<set>/emb-bge-base-en-v1.5"
 }
 
-[ $# -ge 1 ] || { sed -n '2,26p' "$0"; exit 1; }
+[ $# -ge 1 ] || { sed -n '2,28p' "$0"; exit 1; }
 command="$1"; shift
 DOCKER=0
 args=()
@@ -198,11 +229,12 @@ case "$command" in
   status) cmd_status ;;
   logs) cmd_logs ;;
   smoke) cmd_smoke ;;
+  e2e) cmd_e2e ;;
   ui) cmd_ui ;;
   ui-dev) cmd_ui_dev ;;
   bench) cmd_bench "$@" ;;
   data) cmd_data "$@" ;;
   embed) cmd_embed "$@" ;;
-  -h | --help | help) sed -n '2,26p' "$0" ;;
+  -h | --help | help) sed -n '2,28p' "$0" ;;
   *) die "unknown command: $command (run: scripts/run.sh help)" ;;
 esac

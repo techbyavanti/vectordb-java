@@ -21,7 +21,7 @@ A new phase adds a new section.
 | Engineering judgment | Research of open-source tools before building, LTS choice, zero-warning build (L7, L9, L10) |
 | Storage and durability | WAL frame design from LevelDB, RocksDB, and Lucene, with exhaustive crash tests; write-order invariant between WAL and SQLite; recovery traced end to end, with fault-injection crash tests; tests checked by mutation; snapshot-based concurrent search; durability modes from Elasticsearch and PostgreSQL, and a macOS power-loss gap found by measuring the sync calls; a review that found a silent-loss path in point-in-time recovery; a reopen bug found by a test that reopened more often (L11, L12, L14, L15, L16, L18, L19, L21) |
 | Service engineering and concurrency | An error handler that hid errors; a lock found by a load test; a merge rule that was safe under the writer lock and wrong without it (L24, L25, L26) |
-| Product testing | A web UI checked in a real browser as a user does, which found a request no test covered (L31) |
+| Product testing | A web UI checked in a real browser as a user does, which found a request no test covered; the same check in CI, proved by a mutation that showed the test tool could not see the request at first (L31, L34) |
 | Reproducibility | Pinned toolchains, recorded environments, scripted datasets (L5, L6) |
 
 ## Phase 0: Foundations
@@ -297,7 +297,7 @@ A new phase adds a new section.
 - **Result:** The list of relevant documents was empty. The queries file has 1,109 queries from all splits, and only 300 have judgments in the test split, so query 0 could not show anything. I then measured all 300 judged test queries: P@1 0.623 (vector), 0.543 (keyword), and 0.633 (hybrid). `scripts/eval/http_search_check.py` now skips queries without judgments.
 - **Reflection:** One example proves little, and an example without judgments proves nothing. Measure the whole judged set, and choose examples only from it.
 
-## Phase 6: Record browsing and metadata index
+## Phase 6: Record browsing, metadata index, and a browser test
 
 ### L33. Measure a crossover before you set a threshold for it
 
@@ -306,3 +306,11 @@ A new phase adds a new section.
 - **Action:** I wrote `MetadataIndexReport`, which runs each filter two ways on one collection, query by query in turn: `Filters.lessThan`, which the index answers, and a lambda with the same result, which it cannot read. I first ran it with the one-row scan for every selectivity, to find where the block scan wins.
 - **Result:** The block scan never won: the one-row scan took 20.6 ms against 30.9 ms at 50%, and 31.2 ms against 30.7 ms at 90%. I removed the threshold. The run also showed that the 3% `AUTO` limit was wrong with an index: the exact scan took 4.1 ms at 5% against 16.6 ms for the graph. The final run put the crossover between 15% (scan 8.38 ms, graph 11.0 ms) and 20% (scan 10.4 ms, graph 8.53 ms), and `AUTO` now uses 15% when the index answers. A 1% filter takes 1.32 ms against 35.9 ms without the index (27 times), with the same recall.
 - **Reflection:** My expectation about one-row reads was wrong for this data: the rows of a segment are memory-mapped and in the page cache, so a one-row read is cheap. A threshold is a measured crossover; one measurement with the switch forced to one side showed whether a crossover exists before I tuned it. The same change also moved a threshold in another class, as in L28.
+
+### L34. A browser test tool can miss requests that the browser makes outside the page
+
+- **Situation:** Phase 6 item 3 moved the manual browser check of lesson L31 into CI with Playwright. The manual run had found one defect: `/favicon.ico` was behind the API key and got 401. The acceptance says that the CI test must fail on such a defect.
+- **Task:** Write a browser test that fails on any failed request, and show that it fails on the real defect.
+- **Action:** The test recorded every response with Playwright's `response` event. I removed the empty icon from `index.html`, the fix of L31, and ran the test. Then I wrote a short script that opened the UI without the icon in four browser modes, with Playwright's events and with a Chrome DevTools Protocol (CDP) session side by side.
+- **Result:** The test passed with the defect in place. The default headless shell did not request the icon. Full Chromium, Chrome, and Chrome with a window requested it and got 401, but only the CDP network events showed the request; Playwright's events did not show it in any mode. The test now uses full Chromium (`channel: "chromium"`) and records responses through CDP. Without the icon, both tests fail with `401 /favicon.ico`; with the icon, both pass.
+- **Reflection:** A green test proves nothing until it has failed once on the defect it is for. The same mutation check as in L15 found here that the tool did not see the requests that the browser makes outside the page. I will run a mutation check for every new kind of test.

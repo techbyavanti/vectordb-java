@@ -34,7 +34,8 @@ This document lists the papers and the open-source systems that the project used
 | [PostgreSQL](https://www.postgresql.org/) | Asynchronous commit (durability per interval) | ADR-0001 |
 | [FAISS](https://github.com/facebookresearch/faiss) | Compared for scan kernels | ADR-0010 |
 | [pytrec_eval](https://github.com/cvangysel/pytrec_eval) ([trec_eval](https://github.com/usnistgov/trec_eval)) | The reference for the Java ranking metrics | [metrics-crosscheck.md](../benchmarks/reports/metrics-crosscheck.md) |
-| [Qdrant web UI](https://github.com/qdrant/qdrant-web-ui), [elasticvue](https://github.com/cars10/elasticvue), Kibana Console | The web UI delivery and the request console | ADR-0011 |
+| [Qdrant web UI](https://github.com/qdrant/qdrant-web-ui), [elasticvue](https://github.com/cars10/elasticvue), Kibana Console | The web UI delivery and the request console; the browser test setup of elasticvue | ADR-0011, ADR-0012 |
+| [Grafana](https://github.com/grafana/grafana), [Kibana](https://github.com/elastic/kibana) | The browser test tool and its version | ADR-0012 |
 
 ## Tools
 
@@ -42,5 +43,6 @@ This document lists the papers and the open-source systems that the project used
 |---|---|
 | [google-java-format](https://github.com/google/google-java-format), [Error Prone](https://github.com/google/error-prone), [NullAway](https://github.com/uber/NullAway), [JSpecify](https://github.com/jspecify/jspecify), [ArchUnit](https://github.com/TNG/ArchUnit) | Format and static analysis ([ADR-0008](adr/0008-code-standards-and-static-analysis.md)) |
 | [JMH](https://github.com/openjdk/jmh) | Micro-benchmarks of the scan loops |
+| [Playwright](https://github.com/microsoft/playwright) | The browser test of the web UI in CI ([ADR-0012](adr/0012-browser-test-in-ci.md)) |
 | [fastembed](https://github.com/qdrant/fastembed) | The BGE embeddings of the BEIR sets |
 | *Effective Java*, 3rd edition (J. Bloch) | API design, immutability, exceptions |

@@ -109,6 +109,46 @@ Report: [load-test.md](../benchmarks/reports/load-test.md). BEIR FiQA (57,638 do
 
 Before keyword search moved to read-only connections, 8 clients reached only 7.0 QPS. Virtual threads gave the same throughput within 3%, so they stay off.
 
+## Results by learning outcome
+
+The plan names four learning outcomes ([plan.md](plan.md), section 1). This section gives the results for each one.
+
+### 1. Cost and speed from the core data structures
+
+| Data structure | Effect | Cost | Report |
+|---|---|---|---|
+| HNSW graph in each segment | SIFT-1M: recall@10 0.961 at 1.81 ms, 18.5 times faster than exact search | Level-0 graph of 126.7 MB beside 512 MB of float32 vectors; build time in the background merges | [hnsw.md](../benchmarks/reports/hnsw.md) |
+| Metadata index in each segment | A 1% filter on SIFT-1M: 1.32 ms against 35.9 ms (27 times) | 1.48 s at open to build the index for 1,000,000 rows and one field | [metadata-index.md](../benchmarks/reports/metadata-index.md) |
+| Immutable segments with background merges | Longest write wait during a SIFT-1M load: 0.55 s against 380.8 s | Merge work in the background, and disk space for the new file until the merge commits | [write-stall.md](../benchmarks/reports/write-stall.md) |
+| Inverted index (FTS5) with pruned common terms | FiQA keyword p50: 16.6 ms against 49.4 ms, with the same nDCG@10 | None measured | [keyword-pruning.md](../benchmarks/reports/keyword-pruning.md) |
+
+### 2. Graph-based and clustering-based indexes
+
+Only the graph (HNSW) is built and measured. [ADR-0004](adr/0004-approximate-index.md) compares IVF (clusters) on paper and defers it, because its recall depends strongly on how many clusters a search reads. A measured comparison on the same data is in the backlog.
+
+### 3. Smaller embeddings
+
+| Storage | Bytes per 128-d vector in the scan | recall@10, SIFT | recall@10, GloVe | p50, SIFT (warm) | Cold p50 |
+|---|---|---|---|---|---|
+| float32 | 512 | 0.9999 | 1.0000 | 6.15 ms | Baseline |
+| int8, no rerank | 128 | 0.9736 | 0.9476 | — | — |
+| int8, float32 rerank of 4 × k (default) | 128 | 1.0000 | 0.9991 | 4.62 ms | 2.7 to 2.8 times faster |
+
+The float32 vectors stay in the segment for the rerank, so int8 reduces the bytes that a search reads, not the disk use ([int8-quantization.md](../benchmarks/reports/int8-quantization.md), [cold-read.md](../benchmarks/reports/cold-read.md)). Product quantization and fewer dimensions are not measured.
+
+### 4. When you do not need a vector database
+
+Exact search with no index is the baseline of every report:
+
+| Data | Rows | Exact search p50 | Report |
+|---|---|---|---|
+| SIFT-1M, in-memory array (Phase 0) | 1,000,000 × 128 | 71.5 ms | [phase1-baseline.md](../benchmarks/reports/phase1-baseline.md) |
+| SIFT-1M, durable collection, same run | 1,000,000 × 128 | 68.2 ms | [phase1-baseline.md](../benchmarks/reports/phase1-baseline.md) |
+| FiQA-768, durable collection | 57,638 × 768 | 18.2 ms | [hnsw.md](../benchmarks/reports/hnsw.md) |
+| Scan loop, int8 with the Vector API | 100,000 × 768 | 11.5 ms | [scan-kernels.md](../benchmarks/reports/scan-kernels.md) |
+
+On one thread, an exact scan of 57,638 vectors at 768 d takes 18.2 ms, with recall 1.0 and no index to build. A database adds durability, filters, keyword and hybrid search, and an API. A report that compares in-memory brute force, an index library such as hnswlib or FAISS, and this service at 10,000 to 1,000,000 vectors is in the backlog.
+
 ## Negative and open results
 
 - Equal-weight RRF with k = 60 is worse than vector search on all three BEIR sets.

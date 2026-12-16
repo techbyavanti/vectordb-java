@@ -58,7 +58,11 @@ Open `http://localhost:8080/ui/`. When the service has an API key, type it at th
 scripts/run.sh ui                 # build the UI into vectordb-ui/dist (start does this when npm is present)
 scripts/run.sh ui-dev             # live reload on http://localhost:5173/ui/ against a running service
 cd vectordb-ui && npm test        # unit tests
+scripts/run.sh e2e                # browser test against the JAR (ADR-0012)
+scripts/run.sh e2e --docker       # browser test against the Docker image, as CI runs it
 ```
+
+The browser test starts its own service on port 18080 (`E2E_PORT`) with a new API key and an empty data folder, and stops it at the end. The first run downloads Chromium for Playwright. Without `--docker` it builds the JAR and the UI first. On a failure, `cd vectordb-ui && npx playwright show-report` opens the report; the trace and the screenshot are in `vectordb-ui/test-results/`.
 
 To try search on real data, load BEIR SciFact through the Load page:
 

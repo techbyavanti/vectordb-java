@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - The Records page of the web UI lists the records page by page, with a filter.
 - **Metadata index for filters** (ADR-0004 decision 7): name `indexedFields` when a collection is created (core `CollectionOptions.withIndexedFields`, HTTP `indexedFields`, and the UI create form). Filters from `Filters` then score only the matching rows: on SIFT-1M a filter that keeps 1% of the rows takes 1.32 ms instead of 35.9 ms, with the same results. Filtered search plans from the exact count of the index.
 - `MetadataIndexReport`: filtered search with and without the index, in one run on one collection.
+- **Browser test of the web UI** (ADR-0012): Playwright runs the UI flow (create, load, search, browse, delete) and a phone-width check in Chromium, and fails on any failed request or browser error. `scripts/run.sh e2e` runs it against the JAR, and `scripts/run.sh e2e --docker` against the Docker image; the CI `docker` job runs the second.
+
+### Changed
+
+- The CI `docker` job runs the browser test against the image, in place of the `curl` checks.
 
 ## [0.5.0] - 2026-12-14
 

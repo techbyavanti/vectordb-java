@@ -1,12 +1,23 @@
 # vectordb (Java): Project Plan
 
-Last updated: 2026-12-07 (see §10, Change log)
+Last updated: 2026-12-16 (see §10, Change log)
 
 ## 1. Goal
 
 A general-purpose, open-source (MIT) vector database written in Java 25 (LTS). It runs as an embedded library and as a Spring Boot service. It is not tied to any one use case.
 
 The project has four phases: foundations (Phase 0), storage, search, and service. Each phase closes known gaps and adds agreed features.
+
+### Learning outcomes
+
+The project shows four things about retrieval. Each row names the measured evidence, or the work that is still open. `docs/EVALUATION.md` has the numbers.
+
+| Outcome | Status | Evidence | Open work |
+|---|---|---|---|
+| Save cost and raise speed through the core retrieval data structures | Done | HNSW per segment: SIFT-1M recall@10 0.961 at 18.5 times the speed of exact search. Metadata index: a 1% filter 27 times faster. Background merges: longest write wait from 380.8 s to 0.55 s. The level-0 graph of SIFT-1M is 126.7 MB beside 512 MB of float32 vectors (ADR-0001, ADR-0004) | None |
+| Compare graph-based and clustering-based indexes | Partly done | HNSW (graph) is built and measured. IVF (clusters) is compared only on paper in ADR-0004, and deferred | Backlog: an IVF index, measured against HNSW on SIFT-1M, GloVe-100, and FiQA-768 for recall, latency, build time, and memory |
+| Shrink embeddings with little loss of accuracy | Done for int8 | Int8 codes are 4 times smaller than float32 in the scan. Recall@10 with a float32 rerank of 4 × k: 1.0000 (SIFT) and 0.9991 (GloVe); without the rerank, 1.6 to 2.3 points lower. Cold reads 2.7 to 2.8 times faster. The disk use grows, because the float32 vectors stay for the rerank (ADR-0005) | Backlog: product quantization; fewer dimensions (for example a Matryoshka model) |
+| Know when you do not need a vector database | Partly done | Exact search with no index: 71.5 ms on SIFT-1M with the Phase 0 in-memory array, and 18.2 ms on FiQA-768 (57,638 rows, 768 d) in a collection. In one run, the durable collection had 0.95 times the p50 of the in-memory array (`phase1-baseline.md`). A scan of 100,000 int8 rows at 768 d takes 11.5 ms | Backlog: one report that compares in-memory brute force, an index library (hnswlib or FAISS), and this service at 10,000 to 1,000,000 vectors, with latency, memory, and the features that each one gives (durability, filters, keyword search) |
 
 ## 2. Current State
 
@@ -63,7 +74,7 @@ Not done (open gaps):
 ## 3. Scope
 
 - In scope: int8 quantization with float32 rerank (Phase 1), BM25 hybrid search (Phase 2), Spring Boot API (Phase 3).
-- Backlog: learned embedding models, product quantization, example applications, a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), replication. Phase 4 holds the write stall, keyword search speed, the latency floor, and faster scans. Phase 6 holds record browsing, a metadata index for filters, and a browser test in CI.
+- Backlog: learned embedding models, product quantization, an IVF index measured against HNSW, a report of when a vector database is not needed (in-memory brute force and an index library against this service), example applications, a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), replication. Phase 4 holds the write stall, keyword search speed, the latency floor, and faster scans. Phase 6 holds record browsing, a metadata index for filters, and a browser test in CI.
 - Dependencies: the core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver (`org.xerial:sqlite-jdbc`, from Phase 1). JSpecify annotations are compile-time only. Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 3 adds Spring Boot.
 
 ## 4. Phases
@@ -195,7 +206,7 @@ Decisions (ADR-0011):
 
 ### Phase 6: Record browsing, metadata index, and a browser test (v0.6.0)
 
-Status: in progress. Scope chosen by the owner on 2026-12-14, after the `v0.5.0` release, from the backlog and the limits in ADR-0011. Item 1 done (ADR-0009; Qdrant, Weaviate, and Chroma compared): `DurableCollection.scroll` and `POST /v1/collections/{name}/records/scroll` page through the records in ID order with keyset paging (`after`, `limit + 1` read); tests check every page against a sorted model over many flushes and compactions, with a filter, and during writes. Over HTTP, a scroll of SciFact returns all 5,183 records once, in ID order, in 6 pages of 1,000 (0.17 s). The Records page lists records page by page; a headless Chrome run checked next, previous, open, an empty filter result, and 390 px width. Item 2 done (ADR-0004 decision 7; Qdrant, Weaviate, Milvus, and Lucene compared): collections name `indexedFields` at creation; each segment builds an in-memory index (value to rows for strings and booleans, sorted numbers for ranges) on first use, in advance at open and after merges; `Filters` answers from it with an exact or superset bit set. On SIFT-1M (`benchmarks/reports/metadata-index.md`, both filters in one run on one collection), a 1% filter takes 1.32 ms against 35.9 ms without the index (27 times), with the same recall; the scan of index rows is used at every selectivity, and `AUTO` uses it below 15% (measured crossover between 15% and 20%). The open with the index build takes 1.48 s. Open item: `AUTO` with the index is slower than `EXACT` with the index at 5% and 10% in that run; cause not found.
+Status: done (2026-12-16). Scope chosen by the owner on 2026-12-14, after the `v0.5.0` release, from the backlog and the limits in ADR-0011. Item 1 done (ADR-0009; Qdrant, Weaviate, and Chroma compared): `DurableCollection.scroll` and `POST /v1/collections/{name}/records/scroll` page through the records in ID order with keyset paging (`after`, `limit + 1` read); tests check every page against a sorted model over many flushes and compactions, with a filter, and during writes. Over HTTP, a scroll of SciFact returns all 5,183 records once, in ID order, in 6 pages of 1,000 (0.17 s). The Records page lists records page by page; a headless Chrome run checked next, previous, open, an empty filter result, and 390 px width. Item 2 done (ADR-0004 decision 7; Qdrant, Weaviate, Milvus, and Lucene compared): collections name `indexedFields` at creation; each segment builds an in-memory index (value to rows for strings and booleans, sorted numbers for ranges) on first use, in advance at open and after merges; `Filters` answers from it with an exact or superset bit set. On SIFT-1M (`benchmarks/reports/metadata-index.md`, both filters in one run on one collection), a 1% filter takes 1.32 ms against 35.9 ms without the index (27 times), with the same recall; the scan of index rows is used at every selectivity, and `AUTO` uses it below 15% (measured crossover between 15% and 20%). The open with the index build takes 1.48 s. Open item: `AUTO` with the index is slower than `EXACT` with the index at 5% and 10% in that run; cause not found. Item 3 done (ADR-0012; elasticvue, the Qdrant web UI, Grafana, and Kibana compared, and Playwright, Puppeteer, and Cypress): `@playwright/test` 1.65.2 runs two tests in `vectordb-ui/e2e/` against a new service with an API key: the flow (key prompt, create with an indexed field, load 25 records, keyword search, "more like this" with score 1.0000, a filter on the indexed field, a bad filter, pages forward and back, delete a record, delete the collection) and a 390 px check of every page. A CDP session records every response of 400 or more, every failed request, and every page and console error. `scripts/run.sh e2e` runs the tests against the JAR, or against the Docker image with `--docker`, which the CI `docker` job uses. Mutation check: without the empty icon, both tests fail with `401 /favicon.ico`. Finding: the Playwright headless shell does not request the icon, and Playwright's request events do not show the request of full Chromium either; only CDP shows it (lesson L34).
 
 Work items:
 1. **Scroll endpoint:** page through the records of a collection in ID order, with an optional filter, in the core library and as `POST /v1/collections/{name}/records/scroll`. The Records page of the UI lists records page by page. Research first: the scroll and cursor APIs of Qdrant, Weaviate, and Chroma.
@@ -211,7 +222,7 @@ Acceptance:
 
 - Build tool: Maven. `maven.compiler.release` = 25.
 - Local checks without Maven: `scripts/test.sh` (defaults to release 25; `JAVA_RELEASE` overrides it).
-- CI: GitHub Actions with `actions/setup-java` on JDK 25. Runs `mvn -B verify`.
+- CI: GitHub Actions with `actions/setup-java` on JDK 25. Runs `mvn -B verify`. The `ui` job runs the UI unit tests and build; the `docker` job builds the image and runs the browser test against it (ADR-0012).
 - JUnit 5 and JMH are added in Phase 0.
 
 ## 6. Timeline (estimate, part-time)
@@ -238,6 +249,7 @@ Acceptance:
 | ADR-0009 | HTTP API of the service: resources, filters, Problem Details, API key, limits, Spring Boot 4.2 | Accepted |
 | ADR-0010 | Scan kernels: integer int8 products, optional Vector API path selected at run time | Accepted |
 | ADR-0011 | Web UI: React app served by the service at `/ui/`, same origin, API key in `sessionStorage` | Accepted |
+| ADR-0012 | Browser test of the web UI in CI: Playwright, full Chromium, CDP problem watch, run against the Docker image | Accepted |
 
 ## 8. Proposals (review of 2026-12-04)
 
@@ -315,3 +327,5 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-14 | Phase 6 item 1 done: scroll endpoint (ADR-0009) and record list in the UI (ADR-0011). |
 | 2026-12-14 | Phase 6 item 2 done: metadata index for filters (ADR-0004 decision 7, ADR-0003 decision 7 rewritten), `indexedFields` in the API (ADR-0009) and the UI (ADR-0011), `MetadataIndexReport` (lesson L33). |
 | 2026-12-16 | Documentation rewritten after the layout of `techbyavanti/recommendation-engine`, as the owner asked: new README, and `docs/ARCHITECTURE.md`, `DESIGN_DECISIONS.md`, `EVALUATION.md`, `ENGINEERING_PRACTICES.md`, `DATA.md`, `REFERENCES.md`, and `PROJECT_STATE.md`, which summarize the plan, the ADRs, and the reports. |
+| 2026-12-16 | Phase 6 item 3 done: browser test of the web UI in CI (ADR-0012, lesson L34); `scripts/run.sh e2e`. Phase 6 done. |
+| 2026-12-16 | Learning outcomes added to section 1, with evidence and open work; an IVF comparison and a report of when a vector database is not needed added to the backlog. |

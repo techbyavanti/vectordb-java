@@ -120,3 +120,4 @@ The build must have zero compiler, Error Prone, and Maven warnings. The compiler
 6. **Errors.** Show the `code`, `detail`, and field errors of the Problem Details response to the user.
 7. **Layout.** Color tokens for light and dark themes; no horizontal page scroll at phone width (390 px).
 8. **Checks.** `npm test` and `npm run build` pass before a change is done; the CI job `ui` runs both.
+9. **Browser test (ADR-0012).** A change to a page, a label, or a flow also changes `e2e/` when the test uses it, and `scripts/run.sh e2e` passes. The test finds elements by role and label, as a user does, not by CSS class. A new kind of check gets a mutation run: break the code on purpose and see the test fail.

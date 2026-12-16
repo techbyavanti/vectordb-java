@@ -7,7 +7,7 @@ The full code rules are in [engineering-standards.md](engineering-standards.md),
 
 ## Tests
 
-The project has 214 Java tests and 20 UI tests. Each part has a different type of test.
+The project has 214 Java tests, 20 UI unit tests, and 2 browser tests. Each part has a different type of test.
 
 | Part | Test type | Example |
 |---|---|---|
@@ -20,7 +20,7 @@ The project has 214 Java tests and 20 UI tests. Each part has a different type o
 | HTTP API | `@SpringBootTest` with MockMvc on a real data directory: every endpoint, every error code, authentication | `ApiEndToEndTest`, `SecurityTest`, `ServerErrorMappingTest` |
 | Architecture | ArchUnit rules on package dependencies | `ArchitectureTest` (core and server) |
 | Web UI logic | Vitest on parsing, batching, and paging | `vectordb-ui/src/lib/*.test.ts` |
-| Full system | The service in Docker; the web UI in headless Chrome with BEIR data | CI `docker` job; manual browser run, see [runbook.md](runbook.md) |
+| Full system | The Docker image with an API key; the web UI in Chromium through the whole flow and at phone width; the test fails on any failed request (for example a 401 on the page icon) or browser error | `vectordb-ui/e2e/`, CI `docker` job ([ADR-0012](adr/0012-browser-test-in-ci.md)) |
 
 Test rules:
 
@@ -42,7 +42,8 @@ The build fails on any compiler, Error Prone, or NullAway warning (`failOnWarnin
 | JDK and Maven versions, dependency convergence | Maven Enforcer | Each build |
 | Coverage report | JaCoCo | `mvn verify`, CI artifact |
 | JDK-only checks | `scripts/test.sh` | CI |
-| UI types and tests | TypeScript strict mode, Vitest | CI `ui` job |
+| UI types and tests | TypeScript strict mode (also for the browser tests), Vitest | CI `ui` job |
+| Browser test | Playwright 1.65.2 in Chromium | CI `docker` job, `scripts/run.sh e2e` |
 
 A warning is suppressed only on the smallest scope, with a comment that gives the reason.
 
@@ -54,7 +55,7 @@ GitHub Actions runs [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) on
 |---|---|---|
 | `build` | `mvn -B verify` on JDK 25 (compile, Error Prone, NullAway, tests, ArchUnit, format check), then `scripts/test.sh`; uploads the coverage report | Any test failure, warning, or format difference |
 | `ui` | `npm ci` with the exact versions of `package-lock.json`, the unit tests, the type check, and the production build | Any test, type, or build error |
-| `docker` | Builds the image with Docker Compose, waits for the health check, and checks readiness and the web UI | A failed build, health check, or request |
+| `docker` | Installs Chromium, builds the image with Docker Compose, starts it with a new API key, waits for the health check, and runs the Playwright browser test; uploads the report, trace, and screenshot on failure | A failed build or health check, a failed test step, or any failed request or error in the browser |
 
 ## Code standards
 

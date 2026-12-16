@@ -64,4 +64,4 @@ ArchUnit tests fail the build when a rule breaks:
 | HTTP tests | `@SpringBootTest` with MockMvc on a real data directory | `ApiEndToEndTest`, `SecurityTest`, `WebUiTest` |
 | Metric tests | Hand-computed values; a cross-check against `pytrec_eval` | `MetricsTest`, `benchmarks/reports/metrics-crosscheck.md` |
 | UI tests | Vitest on the parsing, batching, and paging logic | `vectordb-ui/src/lib/*.test.ts` |
-| Full system | The service in Docker, the web UI in headless Chrome, BEIR data | Manual, see [runbook.md](runbook.md) |
+| Browser tests | Playwright in Chromium against a new service with an API key: the UI flow and a phone-width check; a CDP session fails the test on any failed request or browser error | `vectordb-ui/e2e/ui-flow.spec.ts`, `vectordb-ui/e2e/phone.spec.ts` (ADR-0012) |

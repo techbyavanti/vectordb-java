@@ -56,18 +56,29 @@ jobs:
         run: npm run build
 
   docker:
+    # The Docker image, started with an API key, and the browser test of the web UI (ADR-0012).
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - name: Build the image and start the service (waits for the health check)
-        run: docker compose up -d --build --wait --wait-timeout 180
-      - name: Readiness and web UI
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: vectordb-ui/package-lock.json
+      - name: Install the browser and its system libraries
+        working-directory: vectordb-ui
         run: |
-          curl -fsS localhost:8080/actuator/health/readiness
-          curl -fsS localhost:8080/ui/ | grep -q '<div id="root">'
-      - name: Logs and stop
-        if: always()
-        run: |
-          docker compose logs --tail 100
-          docker compose down -v
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Build the image, start it, and run the browser test
+        run: scripts/run.sh e2e --docker
+      - name: Browser test report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            vectordb-ui/playwright-report/
+            vectordb-ui/test-results/
+          if-no-files-found: ignore
