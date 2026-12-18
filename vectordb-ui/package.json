@@ -1,7 +1,7 @@
 {
   "name": "vectordb-ui",
   "private": true,
-  "version": "0.6.0-SNAPSHOT",
+  "version": "0.6.0",
   "description": "Web UI for vectordb-server (ADR-0011)",
   "license": "MIT",
   "type": "module",

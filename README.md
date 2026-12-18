@@ -5,7 +5,7 @@
 A vector database in Java 25, built from an in-memory prototype to a released HTTP service.
 It stores embeddings with metadata and text, survives a crash, and searches with an HNSW index, metadata filters, BM25 keyword search, and hybrid search.
 
-Latest release: [v0.5.0](https://github.com/techbyavanti/vectordb-java/releases/tag/v0.5.0) ([changes](CHANGELOG.md)).
+Latest release: [v0.6.0](https://github.com/techbyavanti/vectordb-java/releases/tag/v0.6.0) ([changes](CHANGELOG.md)).
 
 ## Summary
 

@@ -4,6 +4,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+Phase 6 of `docs/plan.md`: record browsing, a metadata index for filters, and a browser test in CI.
+
 ### Added
 
 - **Scroll**: `POST /v1/collections/{name}/records/scroll` pages through the records in ID order, with `after`, `limit`, an optional filter, and `withVectors` (ADR-0009). The core library has `DurableCollection.scroll`.
@@ -15,6 +19,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Changed
 
 - The CI `docker` job runs the browser test against the image, in place of the `curl` checks.
+
+### Known limitations
+
+- With the metadata index, the `AUTO` strategy was slower than `EXACT` at 5% and 10% selectivity in one SIFT-1M run; the cause is not known yet.
+- The browser test runs only in Chromium.
 
 ## [0.5.0] - 2026-12-14
 
