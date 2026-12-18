@@ -22,10 +22,10 @@ A vector database in Java 25 with three parts:
 | Item | State |
 |---|---|
 | Latest release | [v0.6.0](https://github.com/techbyavanti/vectordb-java/releases/tag/v0.6.0) (2026-12-18), with the server JAR and the web UI build |
-| Development version | `0.6.0` (released) |
-| Done | Phases 0 to 5: evaluation, storage engine, HNSW and hybrid search, service, performance, web UI |
-| Done in development | Phase 6: scroll endpoint, metadata index, browser test of the web UI in CI. Not released yet. |
-| Backlog | Learned embedding models, product quantization, an IVF index measured against HNSW, a report of when a vector database is not needed, a larger `M` for GloVe-like data, post-filtering with a graph fallback, replication |
+| Development version | `0.7.0-SNAPSHOT` |
+| Done | Phases 0 to 6: evaluation, storage engine, HNSW and hybrid search, service, performance, web UI, record browsing, metadata index, browser test in CI |
+| In development | Phase 7: the `AUTO` filter open item, an IVF index against HNSW, product quantization, and a report of when a vector database is not needed |
+| Backlog | Learned embedding models, fewer dimensions, a larger `M` for GloVe-like data, post-filtering with a graph fallback, replication |
 
 ## Rules that must not change
 

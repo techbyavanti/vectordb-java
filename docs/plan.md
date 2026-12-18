@@ -15,9 +15,9 @@ The project shows four things about retrieval. Each row names the measured evide
 | Outcome | Status | Evidence | Open work |
 |---|---|---|---|
 | Save cost and raise speed through the core retrieval data structures | Done | HNSW per segment: SIFT-1M recall@10 0.961 at 18.5 times the speed of exact search. Metadata index: a 1% filter 27 times faster. Background merges: longest write wait from 380.8 s to 0.55 s. The level-0 graph of SIFT-1M is 126.7 MB beside 512 MB of float32 vectors (ADR-0001, ADR-0004) | None |
-| Compare graph-based and clustering-based indexes | Partly done | HNSW (graph) is built and measured. IVF (clusters) is compared only on paper in ADR-0004, and deferred | Backlog: an IVF index, measured against HNSW on SIFT-1M, GloVe-100, and FiQA-768 for recall, latency, build time, and memory |
-| Shrink embeddings with little loss of accuracy | Done for int8 | Int8 codes are 4 times smaller than float32 in the scan. Recall@10 with a float32 rerank of 4 × k: 1.0000 (SIFT) and 0.9991 (GloVe); without the rerank, 1.6 to 2.3 points lower. Cold reads 2.7 to 2.8 times faster. The disk use grows, because the float32 vectors stay for the rerank (ADR-0005) | Backlog: product quantization; fewer dimensions (for example a Matryoshka model) |
-| Know when you do not need a vector database | Partly done | Exact search with no index: 71.5 ms on SIFT-1M with the Phase 0 in-memory array, and 18.2 ms on FiQA-768 (57,638 rows, 768 d) in a collection. In one run, the durable collection had 0.95 times the p50 of the in-memory array (`phase1-baseline.md`). A scan of 100,000 int8 rows at 768 d takes 11.5 ms | Backlog: one report that compares in-memory brute force, an index library (hnswlib or FAISS), and this service at 10,000 to 1,000,000 vectors, with latency, memory, and the features that each one gives (durability, filters, keyword search) |
+| Compare graph-based and clustering-based indexes | Partly done | HNSW (graph) is built and measured. IVF (clusters) is compared only on paper in ADR-0004, and deferred | Phase 7 item 2: an IVF index, measured against HNSW on SIFT-1M, GloVe-100, and FiQA-768 for recall, latency, build time, and memory |
+| Shrink embeddings with little loss of accuracy | Done for int8 | Int8 codes are 4 times smaller than float32 in the scan. Recall@10 with a float32 rerank of 4 × k: 1.0000 (SIFT) and 0.9991 (GloVe); without the rerank, 1.6 to 2.3 points lower. Cold reads 2.7 to 2.8 times faster. The disk use grows, because the float32 vectors stay for the rerank (ADR-0005) | Phase 7 item 3: product quantization. Backlog: fewer dimensions (for example a Matryoshka model) |
+| Know when you do not need a vector database | Partly done | Exact search with no index: 71.5 ms on SIFT-1M with the Phase 0 in-memory array, and 18.2 ms on FiQA-768 (57,638 rows, 768 d) in a collection. In one run, the durable collection had 0.95 times the p50 of the in-memory array (`phase1-baseline.md`). A scan of 100,000 int8 rows at 768 d takes 11.5 ms | Phase 7 item 4: one report that compares in-memory brute force, an index library (hnswlib or FAISS), and this service at 10,000 to 1,000,000 vectors, with latency, memory, and the features that each one gives (durability, filters, keyword search) |
 
 ## 2. Current State
 
@@ -74,7 +74,7 @@ Not done (open gaps):
 ## 3. Scope
 
 - In scope: int8 quantization with float32 rerank (Phase 1), BM25 hybrid search (Phase 2), Spring Boot API (Phase 3).
-- Backlog: learned embedding models, product quantization, an IVF index measured against HNSW, a report of when a vector database is not needed (in-memory brute force and an index library against this service), example applications, a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), replication. Phase 4 holds the write stall, keyword search speed, the latency floor, and faster scans. Phase 6 holds record browsing, a metadata index for filters, and a browser test in CI.
+- Backlog: learned embedding models, fewer dimensions (for example a Matryoshka model), example applications, a larger `M` for data like GloVe (measured: recall@10 0.885 at `efSearch` 80), post-filtering with an in-graph fallback (measured: lowest p50 but p95 up to 62 ms), replication. Phase 4 holds the write stall, keyword search speed, the latency floor, and faster scans. Phase 6 holds record browsing, a metadata index for filters, and a browser test in CI. Phase 7 holds the IVF index, product quantization, and the report of when a vector database is not needed.
 - Dependencies: the core code uses only JDK packages; its one runtime dependency is the SQLite JDBC driver (`org.xerial:sqlite-jdbc`, from Phase 1). JSpecify annotations are compile-time only. Phase 0 adds JUnit 5, ArchUnit, JMH, Error Prone, and NullAway (build and test only), and Jackson in `vectordb-eval`. Phase 3 adds Spring Boot.
 
 ## 4. Phases
@@ -218,6 +218,22 @@ Acceptance:
 - Item 2: on SIFT-1M with a filter that keeps 1% of the records, filtered exact search is at least 5 times faster than now (72.6 ms), with the same results; results are unchanged for all filters (test against brute force).
 - Item 3: CI runs the UI flow (create, load, search, records, delete) in a browser on each push, and fails on a defect such as the favicon 401 of lesson L31.
 
+### Phase 7: Retrieval trade-offs: IVF, product quantization, and when a vector database is not needed (v0.7.0)
+
+Status: in progress. Scope chosen by the owner on 2026-12-18, after the `v0.6.0` release: the open item of Phase 6 and three items that close the open work of the learning outcomes in section 1.
+
+Work items:
+1. **`AUTO` with the metadata index:** find why `AUTO` with the index was slower than `EXACT` with the index at 5% and 10% selectivity (ADR-0004), and fix it.
+2. **IVF index:** a clustering index (k-means centroids, inverted lists, `nprobe` lists searched per query), measured against HNSW. Research first: FAISS `IndexIVFFlat`, pgvector `ivfflat`, Milvus IVF, and LanceDB IVF.
+3. **Product quantization:** PQ codes (sub-vectors, one codebook of 256 centroids for each, table lookups at query time), with a float32 rerank, measured against int8 and float32. Research first: FAISS `IndexPQ`, JVector, Weaviate, and Qdrant.
+4. **When a vector database is not needed:** one report that compares a NumPy brute-force scan, the Java in-memory array of Phase 0, an index library (FAISS or hnswlib), the core library (`DurableCollection`), and the HTTP service at 10,000, 100,000, and 1,000,000 vectors. Research first: the index libraries, compared in an ADR before a new Python dependency.
+
+Acceptance:
+- Item 1: the cause is found and recorded as a lesson. In one run of `MetadataIndexReport`, `AUTO` is at most 10% slower than the faster of `EXACT` and `IN_GRAPH` at each selectivity, with the same recall.
+- Item 2: with `nprobe` equal to the number of lists, IVF results match brute force (test). One report measures IVF and HNSW in the same run on SIFT-1M, GloVe-100, and FiQA-768: recall@10 against latency, build time, and memory. The ADR records which index to use for which data.
+- Item 3: the PQ distance of a code equals the exact distance to its decoded vector (test). One report measures PQ, int8, and float32 in the same run on SIFT-1M, GloVe-100, and FiQA-768: bytes per vector, recall@10 with and without the rerank, and latency.
+- Item 4: one report with latency (p50, p95), recall@10, load or build time, and memory for each option and size, measured in one run on one machine, and a table of the features that each option gives (durability, filters, keyword search, updates, an API). `docs/EVALUATION.md` gives the guide that follows from the measurements.
+
 ## 5. Build and CI
 
 - Build tool: Maven. `maven.compiler.release` = 25.
@@ -330,3 +346,4 @@ How this file is kept current: every decision, change of scope, or new finding u
 | 2026-12-16 | Phase 6 item 3 done: browser test of the web UI in CI (ADR-0012, lesson L34); `scripts/run.sh e2e`. Phase 6 done. |
 | 2026-12-16 | Learning outcomes added to section 1, with evidence and open work; an IVF comparison and a report of when a vector database is not needed added to the backlog. |
 | 2026-12-18 | `v0.6.0` released (tag and GitHub release with the server JAR and the web UI build), as the owner asked. |
+| 2026-12-18 | Version `0.7.0-SNAPSHOT`. Phase 7 added with four items chosen by the owner: the `AUTO` open item of Phase 6, an IVF index against HNSW, product quantization, and the report of when a vector database is not needed. |

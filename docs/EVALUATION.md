@@ -124,7 +124,7 @@ The plan names four learning outcomes ([plan.md](plan.md), section 1). This sect
 
 ### 2. Graph-based and clustering-based indexes
 
-Only the graph (HNSW) is built and measured. [ADR-0004](adr/0004-approximate-index.md) compares IVF (clusters) on paper and defers it, because its recall depends strongly on how many clusters a search reads. A measured comparison on the same data is in the backlog.
+Only the graph (HNSW) is built and measured. [ADR-0004](adr/0004-approximate-index.md) compares IVF (clusters) on paper. A measured comparison on the same data is Phase 7 item 2 of [plan.md](plan.md).
 
 ### 3. Smaller embeddings
 
@@ -134,7 +134,7 @@ Only the graph (HNSW) is built and measured. [ADR-0004](adr/0004-approximate-ind
 | int8, no rerank | 128 | 0.9736 | 0.9476 | — | — |
 | int8, float32 rerank of 4 × k (default) | 128 | 1.0000 | 0.9991 | 4.62 ms | 2.7 to 2.8 times faster |
 
-The float32 vectors stay in the segment for the rerank, so int8 reduces the bytes that a search reads, not the disk use ([int8-quantization.md](../benchmarks/reports/int8-quantization.md), [cold-read.md](../benchmarks/reports/cold-read.md)). Product quantization and fewer dimensions are not measured.
+The float32 vectors stay in the segment for the rerank, so int8 reduces the bytes that a search reads, not the disk use ([int8-quantization.md](../benchmarks/reports/int8-quantization.md), [cold-read.md](../benchmarks/reports/cold-read.md)). Product quantization is Phase 7 item 3 of [plan.md](plan.md). Fewer dimensions are in the backlog.
 
 ### 4. When you do not need a vector database
 
@@ -147,7 +147,7 @@ Exact search with no index is the baseline of every report:
 | FiQA-768, durable collection | 57,638 × 768 | 18.2 ms | [hnsw.md](../benchmarks/reports/hnsw.md) |
 | Scan loop, int8 with the Vector API | 100,000 × 768 | 11.5 ms | [scan-kernels.md](../benchmarks/reports/scan-kernels.md) |
 
-On one thread, an exact scan of 57,638 vectors at 768 d takes 18.2 ms, with recall 1.0 and no index to build. A database adds durability, filters, keyword and hybrid search, and an API. A report that compares in-memory brute force, an index library such as hnswlib or FAISS, and this service at 10,000 to 1,000,000 vectors is in the backlog.
+On one thread, an exact scan of 57,638 vectors at 768 d takes 18.2 ms, with recall 1.0 and no index to build. A database adds durability, filters, keyword and hybrid search, and an API. A report that compares in-memory brute force, an index library such as hnswlib or FAISS, and this service at 10,000 to 1,000,000 vectors is Phase 7 item 4 of [plan.md](plan.md).
 
 ## Negative and open results
 
