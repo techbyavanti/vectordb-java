@@ -21,10 +21,10 @@ This document helps you read the code in a useful order. You do not need to read
 2. **The write path.** In `DurableCollection`, follow `upsert` → `write` → `drain` → `flush`. The classes it uses are in `dev.vectordb.storage`:
    - `WalWriter`, `WalReader`, `WalFormat`, `WalBatchCodec`: the write-ahead log, with CRC32C frames and group commit.
    - `RecordStore` and `SchemaMigrations`: the SQLite records table, the manifest, and the FTS5 keyword index.
-   - `SegmentWriter` and `Segment`: the immutable segment file (float32 vectors, int8 codes, metadata, HNSW graph), read through memory mapping.
+   - `SegmentWriter` and `Segment`: the immutable segment file (float32 vectors, int8 codes, metadata, and an HNSW graph or IVF lists), read through memory mapping.
    - `DeletedRows` and `Manifest`: tombstone generations and the single commit point.
 3. **Recovery.** `DurableCollection.recover` reads the manifest, deletes files that it does not list, replays the log, and rebuilds the pending tombstones. `DurableCollection.FaultInjector` and `DurableCollection.CrashPoint` name the 6 points where the crash tests stop the process.
-4. **Compaction.** `CompactionPolicy` selects segments by size tier. `Merge` copies the live rows and builds the new graph without the writer lock; `commitMerge` carries the deletes made during the merge into the new segment.
+4. **Compaction.** `CompactionPolicy` selects segments by size tier. `Merge` copies the live rows and builds the new index (a graph, or IVF lists with the rows in list order) without the writer lock; `commitMerge` carries the deletes made during the merge into the new segment.
 5. **The read path.** A search takes a `Snapshot` (the memtable and a list of `SegmentView`s, each with a reference-counted `SegmentRef`). `SegmentSearch` searches each segment:
    - `dev.vectordb.index`: `HnswBuilder`, `HnswSearcher`, and `OnHeapHnswGraph`. This package sees vectors only through a scorer interface, so it does not depend on the storage layer.
    - `FilterStrategy` and one `GraphFilter` class for each strategy: `AUTO`, `EXACT`, `IN_GRAPH`, `POST_FILTER`.

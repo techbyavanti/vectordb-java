@@ -1,6 +1,6 @@
-# ADR-0004: Approximate index (HNSW) and filtered search
+# ADR-0004: Approximate indexes (HNSW and IVF) and filtered search
 
-Status: Accepted. Phase 2 measurements set the default parameters and the filter thresholds; Phase 6 added the metadata index (decision 7).
+Status: Accepted. Phase 2 measurements set the default parameters and the filter thresholds; Phase 6 added the metadata index (decision 7); Phase 7 added IVF lists (decision 9).
 Date: 2026-12-07
 
 ## Context
@@ -9,7 +9,7 @@ Exact search compares the query with every record, so its cost grows linearly wi
 
 ## Open-source designs compared
 
-Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md`; Lucene `util/hnsw/HnswGraphBuilder.java`, `util/hnsw/HnswGraphSearcher.java`, `codecs/lucene99/Lucene99HnswVectorsFormat.java`, and `search/AbstractKnnVectorQuery.java`; the JVector README and `GraphIndexBuilder` examples; the Qdrant indexing and query-planning documentation; the Weaviate filtering documentation. For the metadata index, read on 2026-12-14: Qdrant `lib/segment/src/index/hnsw_index/hnsw/read_view/dispatch.rs` (cardinality plan) and `lib/segment/src/types.rs` (`PayloadSchemaType`); Weaviate `usecases/schema/class.go` (`setPropertyDefaultIndexing`); the Milvus scalar index types (`internal/util/indexparamcheck`); Lucene `search/IndexOrDocValuesQuery.java`.
+Sources read on GitHub on 2026-12-07: hnswlib `hnswlib/hnswalg.h` and `README.md`; Lucene `util/hnsw/HnswGraphBuilder.java`, `util/hnsw/HnswGraphSearcher.java`, `codecs/lucene99/Lucene99HnswVectorsFormat.java`, and `search/AbstractKnnVectorQuery.java`; the JVector README and `GraphIndexBuilder` examples; the Qdrant indexing and query-planning documentation; the Weaviate filtering documentation. For the metadata index, read on 2026-12-14: Qdrant `lib/segment/src/index/hnsw_index/hnsw/read_view/dispatch.rs` (cardinality plan) and `lib/segment/src/types.rs` (`PayloadSchemaType`); Weaviate `usecases/schema/class.go` (`setPropertyDefaultIndexing`); the Milvus scalar index types (`internal/util/indexparamcheck`); Lucene `search/IndexOrDocValuesQuery.java`. For IVF, read on 2026-12-18: pgvector `README.md`, `src/ivfbuild.c`, `src/ivfkmeans.c`, and `src/ivfflat.h`; FAISS `faiss/Clustering.h` and `faiss/IndexIVF.h`; the Milvus IVF_FLAT guide (`milvus-docs`, `ivf-flat.md`) and `configs/milvus.yaml` (`interimIndex`); LanceDB `python/python/lance/dataset.py` and `util.py`.
 
 | Topic | hnswlib | Lucene | JVector | This project |
 |---|---|---|---|---|
@@ -31,6 +31,18 @@ Filtered search:
 | Weaviate | From the inverted index | ACORN (default since 1.34); flat search below `flatSearchCutOff` |
 | This project | Exact from the metadata index of the segment for indexed fields (decision 7); else estimated from a random sample of 256 rows | Exact scan below 15% (index) or 3% (sample); else in-graph filtering with a visit limit of rows / 4 and an exact fallback (measured, decisions 6 and 7) |
 
+IVF (inverted file with k-means lists):
+
+| Topic | pgvector `ivfflat` | FAISS `IndexIVFFlat` | Milvus `IVF_FLAT` | LanceDB IVF | This project |
+|---|---|---|---|---|---|
+| Lists | Chosen by the user (`lists`, default 100, at most 32,768); the guide: `rows / 1000` up to 1,000,000 rows, `sqrt(rows)` above | Chosen by the user (`nlist`) | `nlist` 1 to 65,536, default 128; guide range 32 to 4,096 | `rows / 8,192` (target list size), 1 to 4,096 | `round(sqrt(rows))` per segment: 100 lists for 10,000 rows, 800 for 640,000 |
+| Training sample | `50 * lists` rows (reservoir sample) | At most 256 rows per list (`max_points_per_centroid`); warns below 39 | Not read | 256 rows per list (`sample_rate`) | At most 256 rows per list (FAISS) |
+| k-means | Elkan, up to 500 iterations, k-means++ start | Lloyd, 25 iterations (`niter`), random start, seed 1234, split of a large list for an empty one | Not read | 50 iterations (`max_iters`) | As FAISS: Lloyd, 25 iterations, random start, seed 1234, split of a large list |
+| Cosine and inner product | Spherical k-means (unit-length centroids) | `spherical` option | Not read | Not read | Spherical k-means for cosine and dot product (as pgvector) |
+| Lists read per query | `probes`, default `sqrt(lists)` | `nprobe`, default 1 | `nprobe`, default 8 | `nprobes`, at least 20 in the examples read | `nprobe` per segment, default 32 |
+| Where the rows are | In the list pages of the index (a copy of each vector) | A copy of each vector in its list | In the index file of the segment | In the index file | The segment rows themselves, in list order: no copy |
+| Small or new data | An index needs data before it is built | Not applicable | An interim IVF index for growing segments (`interimIndex`, `nlist` 128, `nprobe` 16) | Not read | Flushed segments are scanned exactly until the merge thread builds their lists, as for graphs |
+
 Metadata index:
 
 | Project | Which fields | Structure | Where | Plan |
@@ -43,7 +55,7 @@ Metadata index:
 
 ## Decision
 
-1. **Index type:** HNSW, in the package `dev.vectordb.index`. That package uses only the JDK and sees vectors only through a scorer interface, so it does not depend on the storage layer (an ArchUnit rule checks this).
+1. **Index types:** HNSW (the default), in the package `dev.vectordb.index`, and IVF lists (decision 9). The `index` package uses only the JDK and sees vectors only through a scorer interface, so it does not depend on the storage layer (an ArchUnit rule checks this). `CollectionOptions.index` (`IndexKind`) sets the index that the merge thread builds; each `IndexKind` constant builds its own index, so a new kind does not change the merge code. A search uses the index that each segment has, so a collection that changes its kind stays correct while the merge thread rewrites its segments.
 2. **Where graphs are built:**
    - The memtable stays exact.
    - A flush writes its segment without a graph, so a flush stays short (writes wait for it).
@@ -72,6 +84,12 @@ Metadata index:
    - `Filters` returns filters that can answer from the index (`IndexableFilter`): equality, `in`, the four range operators, `and` (intersection of the clauses that the index answers), and `or` (union, only when the index answers every clause). The answer is a bit set of rows and a flag: exact, or a superset that the filter checks again (an `and` with a clause on a field without an index; an integer equality above 2^53). Other predicates work as before, without the index.
    - With an index answer, the selectivity is the exact count, and the exact scan scores only the index rows. Measured, that scan is faster than a block scan of all rows up to 50% selectivity and equal at 90%, so it is used at every selectivity. `AUTO` uses the exact scan below 15% when the index answers (measured crossover between 10% and 20%, see below) and below 3% for a sampled filter.
 8. **Parameters recorded:** `M`, `efConstruction`, `efSearch`, `minRows`, the sweep range, the seed, and recall and latency for each setting, under `benchmarks/reports/`.
+9. **IVF lists** (Phase 7, `IvfOptions`, `KMeans`, `IvfLists`):
+   - A segment of at least `IvfOptions.minRows` rows (default 5,000, as for graphs) gets `round(sqrt(rows))` lists. The merge thread trains k-means on the float32 vectors with the FAISS defaults (at most 256 sample rows per list, 25 Lloyd iterations, random start, seed 1234, an empty list takes half of a large list), then assigns every row to its nearest centroid. Spherical k-means (unit-length centroids, nearest by dot product) is used for cosine and dot product, as in pgvector; L2 uses the squared distance.
+   - The merge writes the rows in list order (stable within a list), so each list is one range of rows. The IVF section of the segment file holds only the centroids and the first row of each list (`lists * dim * 4 + (lists + 2) * 4` bytes). A search reads each list with the same block scan as an exact scan, so int8 codes with rerank, deleted rows, and filters work without other changes. Because the rows move, the merge maps the record locations, the record moves, and the carried deletes to the new rows; tests check this with a mutation that leaves the rows unmapped.
+   - The section is behind header field 104, which is 0 in older segment files, so the format version did not change.
+   - Search: score all centroids of a segment, read the `nprobe` best lists (`IvfOptions.nprobe`, default 32, set by the measurement below), and read the other lists too when the lists read are expected to hold fewer than k live matching rows. A filter below the exact-scan limit of decision 6 scans the segment exactly, as for a graph. With `nprobe` at least the number of lists, the search is exact (test against brute force for all three metrics and with filters).
+   - IVF is available in the core library (`CollectionOptions.withIndex(IndexKind.IVF)`). The HTTP API does not expose it, because the service fixes the index settings (ADR-0009).
 
 ## Evaluation
 
@@ -181,6 +199,31 @@ Median p50 of the three runs, in ms. Reference for recall: the first `EXACT` run
 - Without the index, at 5%, the exact scan (31.55 ms) is faster than the graph (`IN_GRAPH` 37.52 ms, `AUTO` 36.29 ms), so the 3% limit for a sampled filter is low for this data. At 10%, the graph is faster (23.65 against 30.92 ms).
 - The open of the collection, with the index build, took 1.27 to 2.80 s in four runs on 2026-12-18.
 
+IVF against HNSW: `benchmarks/reports/ivf-hnsw.md` (2026-12-18, `IvfReport`). Each dataset was written three times with the default options except the index: without an index, with HNSW, and with IVF; all searches ran in the same run, 1,000 queries after 200 warm-up queries, one thread, warm page cache. Every segment had its index (no rows outside an index). p50 in ms, recall@10 (ties).
+
+| Dataset | Exact p50 | HNSW `efSearch`: recall, p50 | IVF `nprobe`: recall, p50 |
+|---|---|---|---|
+| SIFT-1M | 30.71 | 40: 0.961, 1.20; 80: 0.986, 1.65; 160: 0.996, 3.16; 320: 0.999, 5.86 | 16: 0.955, 1.51; 32: 0.988, 2.90; 64: 0.998, 5.36; 128: 1.000, 9.81 |
+| GloVe-100 | 34.60 | 80: 0.882, 2.75; 160: 0.927, 5.04; 320: 0.962, 9.03 | 16: 0.881, 1.67; 32: 0.938, 3.04; 64: 0.971, 5.78; 128: 0.990, 11.23 |
+| FiQA-768 | 9.76 | 20: 0.941, 1.09; 40: 0.977, 1.82; 80: 0.991, 3.09 | 8: 0.937, 0.99; 16: 0.977, 1.82; 32: 0.995, 3.56 |
+
+| Dataset | Index size, HNSW (level 0) | Index size, IVF (centroids and starts) | Index build, HNSW | Index build, IVF |
+|---|---|---|---|---|
+| SIFT-1M | 132.0 MB | 1.20 MB (2,332 lists) | 302 s | 275 s |
+| GloVe-100 | 156.2 MB | 1.05 MB (2,594 lists) | 583 s | 282 s |
+| FiQA-768 | 7.61 MB | 1.81 MB (587 lists) | 15 s | 23 s |
+
+Index build = write time with the index minus write time without one (39 s, 36 s, and 3 s), with all background merges.
+
+- SIFT-1M: HNSW is faster at the same recall up to about 0.99 (0.961 at 1.20 ms against IVF 0.955 at 1.51 ms; 0.986 at 1.65 ms against 0.988 at 2.90 ms). At 0.996 to 0.999, the two are about equal (HNSW 0.999 at 5.86 ms, IVF 0.998 at 5.36 ms).
+- GloVe-100: IVF is faster at the same recall at every measured point: 0.88 at 1.67 against 2.75 ms, 0.93 to 0.94 at 3.04 against 5.04 ms, and 0.96 to 0.97 at 5.78 against 9.03 ms (1.6 to 1.7 times). The graph with `M = 16` needs a large `efSearch` on this data (above); the lists do not.
+- FiQA-768: equal at recall 0.977 (1.82 ms for both); HNSW is a little faster at 0.99 (3.09 against 3.56 ms for 0.995).
+- Index size: the IVF section is 4 to 149 times smaller than the level-0 graph, because the rows themselves are the lists.
+- Build: IVF took less time than HNSW on the two 1,000,000-row sets (275 against 302 s, 282 against 583 s), and more on FiQA-768 (23 against 15 s): at 768 dimensions, k-means scores every sample row against every centroid in each of 25 iterations, and each merge tier trains again.
+- IVF latency grows in proportion to the rows read, so its p95 is close to its p50 (SIFT `nprobe` 32: 2.90 and 4.08 ms; HNSW `efSearch` 80: 1.65 and 2.52 ms).
+- Which index: HNSW stays the default, because it is faster at the same recall on SIFT and equal on FiQA-768 up to 0.98. IVF is the better choice for data on which the graph needs a large `efSearch` (as GloVe-100), when index memory matters, or when the build time of large segments matters. The latencies of this run are lower than those of the Phase 2 HNSW table above, because the machine load was different; only ratios within one run are compared (lesson L20).
+- `nprobe` 32 is the default: recall@10 0.988 (SIFT), 0.938 (GloVe), and 0.995 (FiQA-768), close to the HNSW default `efSearch` 100.
+
 ## Consequences
 
 - Each segment stores its own graph. Compaction builds a new graph for the new segment, and the build time adds to the compaction time. A background compaction builds it without the writer lock, so writes go on during the build (ADR-0001 decision 10).
@@ -195,7 +238,9 @@ Median p50 of the three runs, in ms. Reference for recall: the first `EXACT` run
 - **SQL filters in SQLite (a typed key-value table, as Chroma has).** A SQL result is a set of record IDs, and search works on segment rows, so each query would need a join from IDs to rows; each write would add one row per metadata key. Rejected (ADR-0003 decision 7).
 - **Index every metadata field (Weaviate's default).** No setting to choose, but an in-memory index then grows with every field, also with unique text. Rejected.
 
-- **IVF (clusters).** Simpler to build. Recall depends strongly on how many clusters are searched. Deferred.
+- **IVF with a copy of the vectors in each list (FAISS, pgvector).** No change to the row order, but each vector is stored twice. Rejected: the merge writes a new segment anyway, so it can write the rows in list order.
+- **IVF lists as row-number arrays, without a new row order.** No change to the merge, but a list read is a gather of random rows, not a block scan. Rejected for the same reason.
+- **A fixed number of lists per collection (Milvus, FAISS).** Segments from 5,000 to 640,000 rows would get lists of very different sizes. Rejected for `sqrt(rows)` per segment.
 - **Product quantization.** Low memory, lower recall without rerank. Deferred.
 - **A graph at every flush.** Build cost at every 10,000 records for little gain over an exact scan of 10,000 rows. Rejected.
 - **The graph in a second file per segment.** Two files per compaction, and two checksums to keep consistent (the same reason as for the int8 codes, ADR-0005). Rejected.

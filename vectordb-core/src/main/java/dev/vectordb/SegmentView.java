@@ -22,4 +22,15 @@ record SegmentView(SegmentRef ref, DeletedRows deleted, BitSet pending) {
   boolean isLive(int row) {
     return !deleted.isDeleted(row) && !pending.get(row);
   }
+
+  /** The number of live rows from {@code from} (inclusive) to {@code to} (exclusive). */
+  long liveRows(int from, int to) {
+    long live = 0;
+    for (int row = from; row < to; row++) {
+      if (isLive(row)) {
+        live++;
+      }
+    }
+    return live;
+  }
 }

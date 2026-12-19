@@ -18,7 +18,10 @@ import java.util.TreeSet;
  *     candidates, which are then reranked with float32. 0 turns rerank off (int8 scores only).
  * @param durability when a write is forced to disk
  * @param syncInterval with {@link Durability#INTERVAL}: the time between two background drains
- * @param hnsw the approximate index of large segments (ADR-0004)
+ * @param hnsw the HNSW settings (ADR-0004)
+ * @param index the approximate index that the merge thread builds for large segments; {@link
+ *     IndexKind#HNSW} by default
+ * @param ivf the IVF settings, used with {@link IndexKind#IVF} and to search segments with lists
  * @param compaction where compactions run; {@link Compaction#BACKGROUND} by default
  * @param indexedFields metadata fields with an index for filters (ADR-0004 decision 7); fixed when
  *     the collection is created. Empty by default.
@@ -31,6 +34,8 @@ public record CollectionOptions(
     Durability durability,
     Duration syncInterval,
     HnswOptions hnsw,
+    IndexKind index,
+    IvfOptions ivf,
     Compaction compaction,
     Set<String> indexedFields) {
   /** Default rerank oversample factor (ADR-0005; set by the Phase 1 measurement). */
@@ -58,6 +63,8 @@ public record CollectionOptions(
       throw new IllegalArgumentException("syncInterval must be at least 1 ms: " + syncInterval);
     }
     Objects.requireNonNull(hnsw, "hnsw");
+    Objects.requireNonNull(index, "index");
+    Objects.requireNonNull(ivf, "ivf");
     Objects.requireNonNull(compaction, "compaction");
     indexedFields = Collections.unmodifiableSet(new TreeSet<>(indexedFields));
     for (String field : indexedFields) {
@@ -77,6 +84,8 @@ public record CollectionOptions(
         Durability.REQUEST,
         DEFAULT_SYNC_INTERVAL,
         HnswOptions.DEFAULT,
+        IndexKind.HNSW,
+        IvfOptions.DEFAULT,
         Compaction.BACKGROUND,
         Set.of());
   }
@@ -105,6 +114,8 @@ public record CollectionOptions(
         durability,
         syncInterval,
         hnsw,
+        index,
+        ivf,
         compaction,
         indexedFields);
   }
@@ -119,6 +130,8 @@ public record CollectionOptions(
         newDurability,
         newSyncInterval,
         hnsw,
+        index,
+        ivf,
         compaction,
         indexedFields);
   }
@@ -133,6 +146,40 @@ public record CollectionOptions(
         durability,
         syncInterval,
         newHnsw,
+        index,
+        ivf,
+        compaction,
+        indexedFields);
+  }
+
+  /** These options with another approximate index for large segments. */
+  public CollectionOptions withIndex(IndexKind newIndex) {
+    return new CollectionOptions(
+        memtableLimit,
+        segmentsPerTier,
+        storage,
+        oversample,
+        durability,
+        syncInterval,
+        hnsw,
+        newIndex,
+        ivf,
+        compaction,
+        indexedFields);
+  }
+
+  /** These options with other IVF settings. */
+  public CollectionOptions withIvf(IvfOptions newIvf) {
+    return new CollectionOptions(
+        memtableLimit,
+        segmentsPerTier,
+        storage,
+        oversample,
+        durability,
+        syncInterval,
+        hnsw,
+        index,
+        newIvf,
         compaction,
         indexedFields);
   }
@@ -147,6 +194,8 @@ public record CollectionOptions(
         durability,
         syncInterval,
         hnsw,
+        index,
+        ivf,
         newCompaction,
         indexedFields);
   }
@@ -161,6 +210,8 @@ public record CollectionOptions(
         durability,
         syncInterval,
         hnsw,
+        index,
+        ivf,
         compaction,
         fields);
   }

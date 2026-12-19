@@ -67,7 +67,7 @@ final class Merge {
   }
 
   /**
-   * Copies the live rows, builds the graph, and writes and forces the new segment file. Needs no
+   * Copies the live rows, builds the index, and writes and forces the new segment file. Needs no
    * lock. On failure or cancellation, the new file is deleted.
    *
    * @throws CancellationException when {@code cancelled} returned true
@@ -98,7 +98,7 @@ final class Merge {
       }
       Manifest.SegmentEntry entry =
           rows > 0 ? segment.write(dir, options, metric, cancelled) : null;
-      return new Output(entry, moves, maps);
+      return new Output(entry, finalRows(segment, moves), finalRows(segment, maps));
     } catch (IOException | RuntimeException e) {
       try {
         Files.deleteIfExists(dir.resolve(Segment.fileName(segmentId)));
@@ -107,6 +107,30 @@ final class Merge {
       }
       throw e;
     }
+  }
+
+  /** The moves with the rows of the written file: an IVF build puts the rows in list order. */
+  private static List<Manifest.RecordMove> finalRows(
+      NewSegment segment, List<Manifest.RecordMove> moves) {
+    List<Manifest.RecordMove> out = new ArrayList<>(moves.size());
+    for (Manifest.RecordMove m : moves) {
+      out.add(
+          new Manifest.RecordMove(
+              m.id(), m.fromSegment(), m.fromRow(), m.toSegment(), segment.newRow(m.toRow())));
+    }
+    return out;
+  }
+
+  /** The row maps with the rows of the written file. */
+  private static int[][] finalRows(NewSegment segment, int[][] maps) {
+    for (int[] map : maps) {
+      for (int r = 0; r < map.length; r++) {
+        if (map[r] >= 0) {
+          map[r] = segment.newRow(map[r]);
+        }
+      }
+    }
+    return maps;
   }
 
   /**

@@ -96,8 +96,23 @@ class BackgroundCompactionTest {
 
   @Test
   void deletesAndUpdatesDuringAMergeAreCarriedIntoTheNewSegment() throws Exception {
+    carriesDeletesAndUpdates(new CollectionOptions(10, 3)); // background compaction
+  }
+
+  /**
+   * The same with IVF lists on the merged segment: the IVF build puts the rows in list order, so
+   * the carried deletes and the record locations must follow the new rows (ADR-0004 decision 9).
+   */
+  @Test
+  void carriedDeletesFollowTheRowsOfAnIvfSegment() throws Exception {
+    carriesDeletesAndUpdates(
+        new CollectionOptions(10, 3)
+            .withIndex(IndexKind.IVF)
+            .withIvf(IvfOptions.DEFAULT.withMinRows(20)));
+  }
+
+  private void carriesDeletesAndUpdates(CollectionOptions options) throws Exception {
     PausedMerge pause = new PausedMerge();
-    CollectionOptions options = new CollectionOptions(10, 3); // background compaction
     try (DurableCollection c = DurableCollection.open(dir, DIM, Metric.L2, options, pause)) {
       writeThreeSegments(c);
       pause.awaitPause(); // the merge of the three segments has written its file

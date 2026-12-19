@@ -998,7 +998,7 @@ public final class DurableCollection implements Closeable {
     }
     List<Manifest.SegmentEntry> added = new ArrayList<>();
     if (rows > 0) {
-      added.add(segment.writeWithoutGraph(dir, options)); // the merge thread adds the graph
+      added.add(segment.writeWithoutIndex(dir, options)); // the merge thread adds the index
       faults.at(CrashPoint.AFTER_SEGMENT_WRITE);
     }
 
@@ -1225,15 +1225,16 @@ public final class DurableCollection implements Closeable {
   }
 
   /**
-   * The oldest segment that has no graph but at least {@code minRows} live rows, or none. A flush
-   * writes no graph, so the merge thread rewrites such a segment with its graph, as Qdrant's
-   * optimizer indexes a plain segment (ADR-0004 decision 2).
+   * The oldest segment that does not have the index of the collection but has at least {@code
+   * minRows} live rows, or none. A flush writes no index, so the merge thread rewrites such a
+   * segment with its index, as Qdrant's optimizer indexes a plain segment (ADR-0004 decision 2).
    */
   private List<Long> unindexed(List<Manifest.SegmentEntry> free) {
-    int minRows = options.hnsw().minRows();
+    IndexKind kind = options.index();
+    int minRows = kind.minRows(options);
     for (Manifest.SegmentEntry e : free) {
       if (e.rows() - e.deletedRows() >= minRows
-          && view(current.segments(), e.id()).segment().graph() == null) {
+          && !kind.builtIn(view(current.segments(), e.id()).segment())) {
         return List.of(e.id());
       }
     }

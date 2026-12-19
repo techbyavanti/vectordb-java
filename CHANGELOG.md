@@ -4,6 +4,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- **IVF index** (ADR-0004 decision 9): `CollectionOptions.withIndex(IndexKind.IVF)` gives each segment of at least 5,000 rows k-means lists, with the rows in list order; `IvfOptions` sets `nprobe` (default 32) and `minRows`. Core library only; the HTTP API keeps HNSW.
+- `IvfReport` (`benchmarks/reports/ivf-hnsw.md`): HNSW and IVF on the same data in one run, with recall, latency, index size, and build time.
+
 ### Changed
 
 - `MetadataIndexReport` runs each filter in its own pass of all queries, because the latency of a query depended on the kind of query before it (lesson L35). New options: `--strategies` (for example three runs of each), `--percents`, `--interleave`, and `--keep` (reuse the written collection).

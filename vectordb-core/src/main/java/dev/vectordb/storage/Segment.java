@@ -52,6 +52,7 @@ public final class Segment implements Closeable {
   private final float[] lo;
   private final float[] step;
   private @Nullable HnswGraph graph;
+  private @Nullable IvfLists ivf;
 
   private Segment(long id, Arena arena, MemorySegment data, VectorKernels kernels) {
     this.id = id;
@@ -111,10 +112,42 @@ public final class Segment implements Closeable {
         long footer = data.get(SegmentFormat.LONG, SegmentFormat.H_FOOTER);
         s.graph = MappedHnswGraph.open(file, data, graphOffset, s.rows, footer);
       }
+      long ivfOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_IVF);
+      if (ivfOffset != 0) {
+        long footer = data.get(SegmentFormat.LONG, SegmentFormat.H_FOOTER);
+        s.ivf = readIvf(file, data, ivfOffset, s.rows, s.dim, footer);
+      }
       return s;
     } catch (IOException | RuntimeException e) {
       arena.close();
       throw e;
+    }
+  }
+
+  /** Reads the IVF section; the checksum is already checked, so an error here is a writer bug. */
+  private static IvfLists readIvf(
+      Path file, MemorySegment data, long offset, int rows, int dim, long footer)
+      throws CorruptFileException {
+    if (offset < SegmentFormat.DATA_ALIGN || offset + 4 > footer) {
+      throw new CorruptFileException(file, "IVF section outside the file");
+    }
+    int lists = data.get(SegmentFormat.INT, offset);
+    long centroidBytes = 4L * lists * dim;
+    if (lists < 1 || offset + 4 + centroidBytes + 4L * (lists + 1) > footer) {
+      throw new CorruptFileException(file, "IVF section size does not match the file");
+    }
+    float[] centroids = data.asSlice(offset + 4, centroidBytes).toArray(SegmentFormat.FLOAT);
+    int[] starts =
+        data.asSlice(offset + 4 + centroidBytes, 4L * (lists + 1)).toArray(SegmentFormat.INT);
+    try {
+      IvfLists ivf = new IvfLists(dim, centroids, starts);
+      if (ivf.rows() != rows) {
+        throw new CorruptFileException(
+            file, "IVF lists cover " + ivf.rows() + " rows, not " + rows);
+      }
+      return ivf;
+    } catch (IllegalArgumentException e) {
+      throw new CorruptFileException(file, "bad IVF lists: " + e.getMessage());
     }
   }
 
@@ -193,6 +226,11 @@ public final class Segment implements Closeable {
   /** The HNSW graph over the rows of this segment, or null when it has none (ADR-0004). */
   public @Nullable HnswGraph graph() {
     return graph;
+  }
+
+  /** The IVF lists of this segment, or null when it has none (ADR-0004 decision 9). */
+  public @Nullable IvfLists ivf() {
+    return ivf;
   }
 
   /** Score of one row, as {@link #scoreRows} computes it. For graph traversal. */

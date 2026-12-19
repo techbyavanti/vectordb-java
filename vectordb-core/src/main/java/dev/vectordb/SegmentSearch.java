@@ -4,8 +4,10 @@ import dev.vectordb.index.HnswGraph;
 import dev.vectordb.index.HnswSearcher;
 import dev.vectordb.index.QueryScorer;
 import dev.vectordb.storage.Int8Query;
+import dev.vectordb.storage.IvfLists;
 import dev.vectordb.storage.MetadataCodec;
 import dev.vectordb.storage.Segment;
+import dev.vectordb.vectorization.VectorKernels;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.ArrayList;
@@ -39,7 +41,10 @@ final class SegmentSearch {
   /** Rows sampled per segment to estimate the selectivity of a filter. */
   static final int FILTER_SAMPLE_ROWS = 256;
 
+  private static final VectorKernels KERNELS = VectorKernels.best();
+
   private final HnswOptions hnsw;
+  private final IvfOptions ivfOptions;
   private final boolean distance;
   private final boolean int8;
   private final boolean rerank;
@@ -58,6 +63,7 @@ final class SegmentSearch {
       int k,
       @Nullable Predicate<Map<String, Object>> filter) {
     this.hnsw = options.hnsw();
+    this.ivfOptions = options.ivf();
     this.distance = metric.isDistance();
     this.int8 = options.storage() == VectorStorage.INT8;
     this.rerank = int8 && options.oversample() > 0;
@@ -76,12 +82,7 @@ final class SegmentSearch {
     List<Candidate> graphHits = new ArrayList<>();
     float[] block = new float[VectorCollection.BLOCK_ROWS];
     for (SegmentView v : snapshot.segments()) {
-      SegmentFilter f = filter == null ? null : SegmentFilter.of(v, filter);
-      HnswGraph graph = v.segment().graph();
-      boolean useGraph = graph != null && v.segment().rows() >= hnsw.minRows();
-      if (!useGraph || !searchGraph(v, Objects.requireNonNull(graph), f, graphHits)) {
-        scan(v, f, pool, block);
-      }
+      searchSegment(v, filter == null ? null : SegmentFilter.of(v, filter), graphHits, pool, block);
     }
 
     PriorityQueue<Candidate> best = minHeap();
@@ -95,6 +96,92 @@ final class SegmentSearch {
       Candidate.offer(best, k, rerank ? rescore(c) : c);
     }
     return toHits(best);
+  }
+
+  /**
+   * Searches one segment with the index it has, when it has at least the {@code minRows} of that
+   * index: a graph (exact scores into {@code graphHits}), or IVF lists, or else an exact scan.
+   */
+  private void searchSegment(
+      SegmentView v,
+      @Nullable SegmentFilter f,
+      List<Candidate> graphHits,
+      PriorityQueue<Candidate> pool,
+      float[] block)
+      throws IOException {
+    Segment seg = v.segment();
+    HnswGraph graph = seg.graph();
+    IvfLists lists = seg.ivf();
+    if (graph != null && seg.rows() >= hnsw.minRows()) {
+      if (!searchGraph(v, graph, f, graphHits)) {
+        scan(v, f, pool, block);
+      }
+    } else if (lists != null && seg.rows() >= ivfOptions.minRows()) {
+      searchLists(v, lists, f, pool, block);
+    } else {
+      scan(v, f, pool, block);
+    }
+  }
+
+  /**
+   * Searches a segment with IVF lists (ADR-0004 decision 9): scans the {@code nprobe} lists whose
+   * centroids score best, as row ranges. A filter below the exact-scan limit scans the segment, as
+   * for a graph. When the lists read are expected to hold fewer than {@code k} live matching rows,
+   * the other lists are read too, so a segment never returns fewer hits than an exact scan.
+   */
+  private void searchLists(
+      SegmentView v,
+      IvfLists lists,
+      @Nullable SegmentFilter f,
+      PriorityQueue<Candidate> pool,
+      float[] block)
+      throws IOException {
+    if (f != null && f.selectivity() < f.exactScanBelow()) {
+      scan(v, f, pool, block);
+      return;
+    }
+    Segment seg = v.segment();
+    Int8Query prepared = int8 && seg.hasCodes() ? seg.prepareInt8(query) : null;
+    float[] scores = new float[lists.lists()];
+    lists.scoreCentroids(KERNELS, query, distance, scores);
+    int[] best = bestLists(scores, Math.min(ivfOptions.nprobe(), scores.length));
+    boolean[] read = new boolean[scores.length];
+    long live = 0;
+    for (int list : best) {
+      read[list] = true;
+      scanRange(v, f, lists.start(list), lists.end(list), prepared, pool, block);
+      live += v.liveRows(lists.start(list), lists.end(list));
+    }
+    double expected = live * (f == null ? 1.0 : f.selectivity());
+    if (expected < k) {
+      for (int list = 0; list < scores.length; list++) {
+        if (!read[list]) {
+          scanRange(v, f, lists.start(list), lists.end(list), prepared, pool, block);
+        }
+      }
+    }
+  }
+
+  /** The indexes of the {@code n} highest scores, best first; ties go to the lower index. */
+  static int[] bestLists(float[] scores, int n) {
+    PriorityQueue<Integer> heap =
+        new PriorityQueue<>(
+            n + 1,
+            (a, b) -> {
+              int c = Float.compare(scores[a], scores[b]);
+              return c != 0 ? c : Integer.compare(b, a);
+            });
+    for (int i = 0; i < scores.length; i++) {
+      heap.add(i);
+      if (heap.size() > n) {
+        heap.poll();
+      }
+    }
+    int[] out = new int[heap.size()];
+    for (int i = out.length - 1; i >= 0; i--) {
+      out[i] = heap.poll();
+    }
+    return out;
   }
 
   /**
@@ -124,24 +211,38 @@ final class SegmentSearch {
     }
   }
 
-  /**
-   * Exact scan of one segment into {@code pool}: float32 scores, or int8 scores for rerank. With a
-   * filter that the metadata index answers, only the index rows are scored: measured, this is
-   * faster than the block scan up to 50% selectivity and equal at 90% (`metadata-index.md`).
-   */
+  /** Exact scan of one segment into {@code pool}: float32 scores, or int8 scores for rerank. */
   private void scan(
       SegmentView v, @Nullable SegmentFilter f, PriorityQueue<Candidate> pool, float[] block)
       throws IOException {
     Segment seg = v.segment();
     Int8Query prepared = int8 && seg.hasCodes() ? seg.prepareInt8(query) : null;
+    scanRange(v, f, 0, seg.rows(), prepared, pool, block);
+  }
+
+  /**
+   * Exact scan of the rows from {@code from} (inclusive) to {@code to} (exclusive) into {@code
+   * pool}: float32 scores, or int8 scores for rerank when {@code prepared} is not null. With a
+   * filter that the metadata index answers, only the index rows are scored: measured, this is
+   * faster than the block scan up to 50% selectivity and equal at 90% (`metadata-index.md`).
+   */
+  private void scanRange(
+      SegmentView v,
+      @Nullable SegmentFilter f,
+      int from,
+      int to,
+      @Nullable Int8Query prepared,
+      PriorityQueue<Candidate> pool,
+      float[] block)
+      throws IOException {
+    Segment seg = v.segment();
     BitSet candidates = f == null ? null : f.candidates();
     if (f != null && candidates != null) {
-      scanRows(v, f, candidates, prepared, pool, block);
+      scanRows(v, f, candidates, from, to, prepared, pool, block);
       return;
     }
-    int rows = seg.rows();
-    for (int start = 0; start < rows; start += block.length) {
-      int n = Math.min(block.length, rows - start);
+    for (int start = from; start < to; start += block.length) {
+      int n = Math.min(block.length, to - start);
       if (prepared != null) {
         seg.scoreRowsInt8(prepared, queryNormSq, distance, start, n, block);
       } else {
@@ -161,17 +262,22 @@ final class SegmentSearch {
     }
   }
 
-  /** Scores only the live rows in {@code rows} that pass the filter. */
+  /**
+   * Scores only the live rows in {@code rows} that pass the filter, from {@code from} to {@code
+   * to}.
+   */
   private void scanRows(
       SegmentView v,
       SegmentFilter f,
       BitSet rows,
+      int from,
+      int to,
       @Nullable Int8Query prepared,
       PriorityQueue<Candidate> pool,
       float[] block)
       throws IOException {
     Segment seg = v.segment();
-    for (int row = rows.nextSetBit(0); row >= 0; row = rows.nextSetBit(row + 1)) {
+    for (int row = rows.nextSetBit(from); row >= 0 && row < to; row = rows.nextSetBit(row + 1)) {
       if (!v.isLive(row) || !matches(f, row)) {
         continue;
       }

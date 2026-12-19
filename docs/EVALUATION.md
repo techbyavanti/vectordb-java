@@ -124,7 +124,17 @@ The plan names four learning outcomes ([plan.md](plan.md), section 1). This sect
 
 ### 2. Graph-based and clustering-based indexes
 
-Only the graph (HNSW) is built and measured. [ADR-0004](adr/0004-approximate-index.md) compares IVF (clusters) on paper. A measured comparison on the same data is Phase 7 item 2 of [plan.md](plan.md).
+Report: [ivf-hnsw.md](../benchmarks/reports/ivf-hnsw.md). Both indexes on the same data in one run, one thread; p50 at about the same recall@10.
+
+| Data | Recall@10 | HNSW | IVF | Index size, HNSW against IVF |
+|---|---|---|---|---|
+| SIFT-1M | 0.955 to 0.961 | 1.20 ms | 1.51 ms | 132.0 MB against 1.20 MB |
+| SIFT-1M | 0.986 to 0.988 | 1.65 ms | 2.90 ms | |
+| GloVe-100 | 0.88 | 2.75 ms | 1.67 ms | 156.2 MB against 1.05 MB |
+| GloVe-100 | 0.96 to 0.97 | 9.03 ms | 5.78 ms | |
+| FiQA-768 | 0.977 | 1.82 ms | 1.82 ms | 7.61 MB against 1.81 MB |
+
+The graph is faster on SIFT, and the lists are faster on GloVe, where the graph with `M = 16` needs a large `efSearch`. The lists cost little memory, because the segment stores its rows in list order and the index holds only the centroids. Building the lists took 275 s against 302 s on SIFT-1M and 282 s against 583 s on GloVe-100, but 23 s against 15 s on FiQA-768. HNSW stays the default; [ADR-0004](adr/0004-approximate-index.md) decision 9 tells when to use IVF.
 
 ### 3. Smaller embeddings
 

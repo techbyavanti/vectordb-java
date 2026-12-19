@@ -82,9 +82,35 @@ public final class SegmentWriter {
       boolean int8,
       @Nullable OnHeapHnswGraph graph)
       throws IOException {
+    write(file, segmentId, dim, rows, vectors, ids, seqs, metadata, int8, graph, null);
+  }
+
+  /**
+   * Writes a segment with optional int8 codes, an optional HNSW graph, and optional IVF lists
+   * (ADR-0004). The rows must already be in list order.
+   *
+   * @param graph a graph over exactly {@code rows} nodes, or null for none
+   * @param ivf lists over exactly {@code rows} rows with dimension {@code dim}, or null for none
+   */
+  public static void write(
+      Path file,
+      long segmentId,
+      int dim,
+      int rows,
+      float[] vectors,
+      String[] ids,
+      long[] seqs,
+      byte[][] metadata,
+      boolean int8,
+      @Nullable OnHeapHnswGraph graph,
+      @Nullable IvfLists ivf)
+      throws IOException {
     Objects.requireNonNull(file, "file");
     if (graph != null && graph.size() != rows) {
       throw new IllegalArgumentException("graph has " + graph.size() + " nodes, not " + rows);
+    }
+    if (ivf != null && (ivf.rows() != rows || ivf.dim() != dim)) {
+      throw new IllegalArgumentException("IVF lists do not match the rows and dimension");
     }
     if (dim < 1 || rows < 0) {
       throw new IllegalArgumentException("dim must be >= 1 and rows >= 0");
@@ -131,6 +157,11 @@ public final class SegmentWriter {
       }
       footerOffset = graphOffset + graphBytes(graph, rows, levelNodes);
     }
+    long ivfOffset = 0;
+    if (ivf != null && rows > 0) {
+      ivfOffset = SegmentFormat.align(footerOffset, 8);
+      footerOffset = ivfOffset + ivf.sectionBytes();
+    }
     if (idTotal > Integer.MAX_VALUE) {
       throw new IllegalArgumentException("record IDs exceed 2 GiB in one segment");
     }
@@ -154,6 +185,7 @@ public final class SegmentWriter {
       header.putLong(SegmentFormat.H_QUANT, quantOffset);
       header.putLong(SegmentFormat.H_CODES, codesOffset);
       header.putLong(SegmentFormat.H_GRAPH, graphOffset);
+      header.putLong(SegmentFormat.H_IVF, ivfOffset);
       out.put(header.array());
 
       long n = (long) rows * dim;
@@ -198,6 +230,9 @@ public final class SegmentWriter {
       if (graphOffset != 0) {
         writeGraph(out, Objects.requireNonNull(graph), rows, levelNodes, graphOffset);
       }
+      if (ivfOffset != 0) {
+        writeIvf(out, Objects.requireNonNull(ivf), ivfOffset);
+      }
       if (out.position() != footerOffset) {
         throw new IllegalStateException("layout error: " + out.position() + " != " + footerOffset);
       }
@@ -240,6 +275,17 @@ public final class SegmentWriter {
     out.padTo(codesOffset);
     for (byte code : codes) {
       out.putByte(code);
+    }
+  }
+
+  private static void writeIvf(Out out, IvfLists ivf, long ivfOffset) throws IOException {
+    out.padTo(ivfOffset);
+    out.putInt(ivf.lists());
+    for (float x : ivf.centroids()) {
+      out.putFloat(x);
+    }
+    for (int start : ivf.starts()) {
+      out.putInt(start);
     }
   }
 
