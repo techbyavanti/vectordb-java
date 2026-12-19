@@ -1225,20 +1225,35 @@ public final class DurableCollection implements Closeable {
   }
 
   /**
-   * The oldest segment that does not have the index of the collection but has at least {@code
-   * minRows} live rows, or none. A flush writes no index, so the merge thread rewrites such a
-   * segment with its index, as Qdrant's optimizer indexes a plain segment (ADR-0004 decision 2).
+   * The oldest segment that lacks the index or the PQ codes of the collection although it has
+   * enough live rows for them, or none. A flush writes neither, so the merge thread rewrites such a
+   * segment, as Qdrant's optimizer indexes a plain segment (ADR-0004 decision 2).
    */
   private List<Long> unindexed(List<Manifest.SegmentEntry> free) {
-    IndexKind kind = options.index();
-    int minRows = kind.minRows(options);
     for (Manifest.SegmentEntry e : free) {
-      if (e.rows() - e.deletedRows() >= minRows
-          && !kind.builtIn(view(current.segments(), e.id()).segment())) {
+      long live = (long) e.rows() - e.deletedRows();
+      Segment segment = view(current.segments(), e.id()).segment();
+      if (lacksIndex(live, segment) || lacksPqCodes(live, segment)) {
         return List.of(e.id());
       }
     }
     return List.of();
+  }
+
+  /**
+   * True when a segment of {@code live} rows should have the index of the collection but has not.
+   */
+  private boolean lacksIndex(long live, Segment segment) {
+    IndexKind kind = options.index();
+    return live >= kind.minRows(options) && !kind.builtIn(segment);
+  }
+
+  /**
+   * True when a segment of {@code live} rows should have the PQ codes that the collection stores
+   * but has not (ADR-0005 decision 8).
+   */
+  private boolean lacksPqCodes(long live, Segment segment) {
+    return options.storage().pqCodes() && live >= options.pq().minRows() && !segment.hasPqCodes();
   }
 
   /**

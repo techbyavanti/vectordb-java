@@ -7,7 +7,7 @@ The full code rules are in [engineering-standards.md](engineering-standards.md),
 
 ## Tests
 
-The project has 233 Java tests, 20 UI unit tests, and 2 browser tests. Each part has a different type of test.
+The project has 241 Java tests, 20 UI unit tests, and 2 browser tests. Each part has a different type of test.
 
 | Part | Test type | Example |
 |---|---|---|

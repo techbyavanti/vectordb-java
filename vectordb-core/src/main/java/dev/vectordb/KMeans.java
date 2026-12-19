@@ -27,6 +27,9 @@ final class KMeans {
   /** Seed of the sample and the first centroids (FAISS {@code seed}). */
   static final long SEED = 1234;
 
+  /** Vectors of at most this many dimensions are compared in a plain loop, not a kernel call. */
+  private static final int INLINE_MAX_DIM = 8;
+
   /** Relative change of a split centroid (FAISS {@code EPS}). */
   private static final float SPLIT_EPS = 1f / 1024;
 
@@ -38,7 +41,7 @@ final class KMeans {
   private KMeans() {}
 
   /**
-   * Trains {@code k} centroids on {@code rows} vectors.
+   * Trains {@code k} centroids on {@code rows} vectors with {@value #ITERATIONS} iterations.
    *
    * @param spherical true for unit-length centroids compared by dot product, false for L2
    * @return the centroids, row-major, {@code k * dim} values
@@ -47,6 +50,21 @@ final class KMeans {
    */
   static float[] train(
       float[] vectors, int rows, int dim, int k, boolean spherical, BooleanSupplier cancelled) {
+    return train(vectors, rows, dim, k, spherical, ITERATIONS, cancelled);
+  }
+
+  /** As {@link #train(float[], int, int, int, boolean, BooleanSupplier)}, with the iterations. */
+  static float[] train(
+      float[] vectors,
+      int rows,
+      int dim,
+      int k,
+      boolean spherical,
+      int iterations,
+      BooleanSupplier cancelled) {
+    if (iterations < 1) {
+      throw new IllegalArgumentException("iterations must be at least 1: " + iterations);
+    }
     if (k < 1 || k > rows) {
       throw new IllegalArgumentException("k must be between 1 and rows = " + rows + ": " + k);
     }
@@ -61,7 +79,7 @@ final class KMeans {
     int[] assignment = new int[sampleRows];
     double[] sums = new double[k * dim];
     int[] counts = new int[k];
-    for (int iteration = 0; iteration < ITERATIONS; iteration++) {
+    for (int iteration = 0; iteration < iterations; iteration++) {
       assignInto(sample, sampleRows, dim, centroids, k, spherical, assignment, cancelled);
       update(sample, sampleRows, dim, centroids, k, assignment, sums, counts);
       splitEmpty(centroids, k, dim, counts, random);
@@ -128,6 +146,9 @@ final class KMeans {
   /** The centroid nearest to the vector at {@code offset}; the lowest index on a tie. */
   static int nearest(
       float[] vectors, int offset, int dim, float[] centroids, int k, boolean spherical) {
+    if (dim <= INLINE_MAX_DIM && !spherical) {
+      return nearestSmall(vectors, offset, dim, centroids, k);
+    }
     int best = 0;
     float bestScore = Float.NEGATIVE_INFINITY;
     for (int c = 0; c < k; c++) {
@@ -137,6 +158,27 @@ final class KMeans {
               : -KERNELS.squareDistance(vectors, offset, centroids, c * dim, dim);
       if (score > bestScore) {
         bestScore = score;
+        best = c;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * {@link #nearest} by L2 for a few dimensions (product-quantization sub-vectors): a plain loop is
+   * faster there than one kernel call per centroid.
+   */
+  private static int nearestSmall(float[] vectors, int offset, int dim, float[] centroids, int k) {
+    int best = 0;
+    float bestDistance = Float.POSITIVE_INFINITY;
+    for (int c = 0, base = 0; c < k; c++, base += dim) {
+      float d = 0f;
+      for (int j = 0; j < dim; j++) {
+        float x = vectors[offset + j] - centroids[base + j];
+        d += x * x;
+      }
+      if (d < bestDistance) {
+        bestDistance = d;
         best = c;
       }
     }

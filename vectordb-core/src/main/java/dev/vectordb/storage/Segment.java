@@ -53,6 +53,7 @@ public final class Segment implements Closeable {
   private final float[] step;
   private @Nullable HnswGraph graph;
   private @Nullable IvfLists ivf;
+  private @Nullable PqView pq;
 
   private Segment(long id, Arena arena, MemorySegment data, VectorKernels kernels) {
     this.id = id;
@@ -116,6 +117,11 @@ public final class Segment implements Closeable {
       if (ivfOffset != 0) {
         long footer = data.get(SegmentFormat.LONG, SegmentFormat.H_FOOTER);
         s.ivf = readIvf(file, data, ivfOffset, s.rows, s.dim, footer);
+      }
+      long pqOffset = data.get(SegmentFormat.LONG, SegmentFormat.H_PQ);
+      if (pqOffset != 0) {
+        long footer = data.get(SegmentFormat.LONG, SegmentFormat.H_FOOTER);
+        s.pq = PqView.read(file, data, pqOffset, s.rows, s.dim, footer);
       }
       return s;
     } catch (IOException | RuntimeException e) {
@@ -270,14 +276,44 @@ public final class Segment implements Closeable {
     }
   }
 
-  /** True when the segment has int8 codes (ADR-0005). */
+  /** True when the segment has compressed codes: int8 or PQ (ADR-0005). */
   public boolean hasCodes() {
-    return codesOffset != 0;
+    return codesOffset != 0 || pq != null;
   }
 
-  /** Bytes of int8 codes that a scan reads: {@code rows * dim}, or 0 without codes. */
+  /** True when the segment has PQ codes (ADR-0005 decision 8). */
+  public boolean hasPqCodes() {
+    return pq != null;
+  }
+
+  /**
+   * Bytes of codes that a scan reads: {@code rows * dim} for int8, {@code rows * subspaces} for PQ,
+   * or 0 without codes.
+   */
   public long codeBytes() {
-    return hasCodes() ? (long) rows * dim : 0;
+    PqView p = pq;
+    if (p != null) {
+      return (long) rows * p.subspaces();
+    }
+    return codesOffset != 0 ? (long) rows * dim : 0;
+  }
+
+  /**
+   * A scan of the codes of this segment for {@code query}, or null when the segment has no codes.
+   * PQ codes come first when a segment has both.
+   *
+   * @param queryNormSq squared norm of the query (used for L2)
+   */
+  public @Nullable CodeScan codeScan(float[] query, float queryNormSq, boolean l2) {
+    PqView p = pq;
+    if (p != null) {
+      return p.scan(data, query, l2);
+    }
+    if (codesOffset == 0) {
+      return null;
+    }
+    Int8Query prepared = prepareInt8(query);
+    return (start, count, out) -> scoreRowsInt8(prepared, queryNormSq, l2, start, count, out);
   }
 
   /**
@@ -306,7 +342,7 @@ public final class Segment implements Closeable {
    */
   public void scoreRowsInt8(
       Int8Query prepared, float queryNormSq, boolean l2, int startRow, int count, float[] out) {
-    if (!hasCodes()) {
+    if (codesOffset == 0) {
       throw new IllegalStateException("segment " + id + " has no int8 codes");
     }
     long base = codesOffset + (long) startRow * dim;

@@ -5,7 +5,10 @@ import dev.vectordb.index.NodeScorer;
 import dev.vectordb.index.OnHeapHnswGraph;
 import dev.vectordb.storage.IvfLists;
 import dev.vectordb.storage.Manifest;
+import dev.vectordb.storage.PqCodes;
 import dev.vectordb.storage.Segment;
+import dev.vectordb.storage.SegmentRows;
+import dev.vectordb.storage.SegmentSections;
 import dev.vectordb.storage.SegmentWriter;
 import dev.vectordb.vectorization.VectorKernels;
 import java.io.IOException;
@@ -87,7 +90,7 @@ final class NewSegment {
    * wait for it. The merge thread adds the index later (ADR-0004 decision 2).
    */
   Manifest.SegmentEntry writeWithoutIndex(Path dir, CollectionOptions options) throws IOException {
-    return writeFile(dir, options, null, null);
+    return writeFile(dir, options, null, null, null);
   }
 
   /**
@@ -103,7 +106,7 @@ final class NewSegment {
     checkComplete();
     IndexKind kind = options.index();
     if (rows < kind.minRows(options)) {
-      return writeFile(dir, options, null, null);
+      return writeFile(dir, options, null, null, pqCodes(options, cancelled));
     }
     return kind.build(this, dir, options, metric, cancelled);
   }
@@ -117,7 +120,7 @@ final class NewSegment {
     OnHeapHnswGraph graph =
         HnswBuilder.build(
             rows, scorer, h.m(), h.efConstruction(), HnswBuilder.DEFAULT_SEED, cancelled);
-    return writeFile(dir, options, graph, null);
+    return writeFile(dir, options, graph, null, pqCodes(options, cancelled));
   }
 
   /**
@@ -147,7 +150,8 @@ final class NewSegment {
       newRows[row] = to;
     }
     reorder(order);
-    return writeFile(dir, options, null, new IvfLists(dim, centroids, starts));
+    IvfLists ivf = new IvfLists(dim, centroids, starts);
+    return writeFile(dir, options, null, ivf, pqCodes(options, cancelled));
   }
 
   /** The row in the written file of the {@code added}-th added row. */
@@ -184,22 +188,30 @@ final class NewSegment {
     }
   }
 
+  /**
+   * The PQ codes of the rows, in their final order, when the collection stores PQ codes (ADR-0005
+   * decision 7); the merge thread writes them, a flush does not.
+   */
+  private @Nullable PqCodes pqCodes(CollectionOptions options, BooleanSupplier cancelled) {
+    if (!options.storage().pqCodes()) {
+      return null;
+    }
+    return ProductQuantizer.encode(vectors, rows, dim, options.pq().subvectorDims(), cancelled);
+  }
+
   private Manifest.SegmentEntry writeFile(
-      Path dir, CollectionOptions options, @Nullable OnHeapHnswGraph graph, @Nullable IvfLists ivf)
+      Path dir,
+      CollectionOptions options,
+      @Nullable OnHeapHnswGraph graph,
+      @Nullable IvfLists ivf,
+      @Nullable PqCodes pq)
       throws IOException {
     checkComplete();
     SegmentWriter.write(
         dir.resolve(Segment.fileName(id)),
         id,
-        dim,
-        rows,
-        vectors,
-        ids,
-        sequences,
-        metadata,
-        options.storage() == VectorStorage.INT8,
-        graph,
-        ivf);
+        new SegmentRows(dim, rows, vectors, ids, sequences, metadata),
+        new SegmentSections(options.storage().int8Codes(), graph, ivf, pq));
     return new Manifest.SegmentEntry(id, rows, 0, 0);
   }
 

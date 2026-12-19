@@ -105,7 +105,35 @@ public final class SegmentWriter {
       @Nullable OnHeapHnswGraph graph,
       @Nullable IvfLists ivf)
       throws IOException {
+    write(
+        file,
+        segmentId,
+        new SegmentRows(dim, rows, vectors, ids, seqs, metadata),
+        new SegmentSections(int8, graph, ivf, null));
+  }
+
+  /**
+   * Writes a segment with the optional sections in {@code sections}: int8 codes, an HNSW graph, IVF
+   * lists (the rows must already be in list order), and PQ codes of the rows.
+   *
+   * @throws IllegalArgumentException if a section does not match the rows and dimension
+   */
+  public static void write(Path file, long segmentId, SegmentRows data, SegmentSections sections)
+      throws IOException {
     Objects.requireNonNull(file, "file");
+    int dim = data.dim();
+    int rows = data.rows();
+    float[] vectors = data.vectors();
+    String[] ids = data.ids();
+    long[] seqs = data.seqs();
+    byte[][] metadata = data.metadata();
+    boolean int8 = sections.int8();
+    OnHeapHnswGraph graph = sections.graph();
+    IvfLists ivf = sections.ivf();
+    PqCodes pq = sections.pq();
+    if (pq != null && (pq.rows() != rows || pq.dim() != dim)) {
+      throw new IllegalArgumentException("PQ codes do not match the rows and dimension");
+    }
     if (graph != null && graph.size() != rows) {
       throw new IllegalArgumentException("graph has " + graph.size() + " nodes, not " + rows);
     }
@@ -162,6 +190,13 @@ public final class SegmentWriter {
       ivfOffset = SegmentFormat.align(footerOffset, 8);
       footerOffset = ivfOffset + ivf.sectionBytes();
     }
+    long pqOffset = 0;
+    long pqCodesOffset = 0;
+    if (pq != null && rows > 0) {
+      pqOffset = SegmentFormat.align(footerOffset, 8);
+      pqCodesOffset = SegmentFormat.align(pqOffset + pq.codebookBytes(), SegmentFormat.CODES_ALIGN);
+      footerOffset = pqCodesOffset + (long) rows * pq.subspaces();
+    }
     if (idTotal > Integer.MAX_VALUE) {
       throw new IllegalArgumentException("record IDs exceed 2 GiB in one segment");
     }
@@ -186,6 +221,7 @@ public final class SegmentWriter {
       header.putLong(SegmentFormat.H_CODES, codesOffset);
       header.putLong(SegmentFormat.H_GRAPH, graphOffset);
       header.putLong(SegmentFormat.H_IVF, ivfOffset);
+      header.putLong(SegmentFormat.H_PQ, pqOffset);
       out.put(header.array());
 
       long n = (long) rows * dim;
@@ -232,6 +268,9 @@ public final class SegmentWriter {
       }
       if (ivfOffset != 0) {
         writeIvf(out, Objects.requireNonNull(ivf), ivfOffset);
+      }
+      if (pqOffset != 0) {
+        writePq(out, Objects.requireNonNull(pq), pqOffset, pqCodesOffset);
       }
       if (out.position() != footerOffset) {
         throw new IllegalStateException("layout error: " + out.position() + " != " + footerOffset);
@@ -287,6 +326,18 @@ public final class SegmentWriter {
     for (int start : ivf.starts()) {
       out.putInt(start);
     }
+  }
+
+  private static void writePq(Out out, PqCodes pq, long pqOffset, long codesOffset)
+      throws IOException {
+    out.padTo(pqOffset);
+    out.putInt(pq.subspaces());
+    out.putInt(pq.centroids());
+    for (float x : pq.codebookData()) {
+      out.putFloat(x);
+    }
+    out.padTo(codesOffset);
+    out.put(pq.codeData());
   }
 
   private static long graphBytes(OnHeapHnswGraph g, int rows, int[][] levelNodes) {

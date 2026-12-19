@@ -3,7 +3,7 @@ package dev.vectordb;
 import dev.vectordb.index.HnswGraph;
 import dev.vectordb.index.HnswSearcher;
 import dev.vectordb.index.QueryScorer;
-import dev.vectordb.storage.Int8Query;
+import dev.vectordb.storage.CodeScan;
 import dev.vectordb.storage.IvfLists;
 import dev.vectordb.storage.MetadataCodec;
 import dev.vectordb.storage.Segment;
@@ -46,7 +46,7 @@ final class SegmentSearch {
   private final HnswOptions hnsw;
   private final IvfOptions ivfOptions;
   private final boolean distance;
-  private final boolean int8;
+  private final boolean codes;
   private final boolean rerank;
   private final int poolSize;
   private final float[] query;
@@ -65,8 +65,8 @@ final class SegmentSearch {
     this.hnsw = options.hnsw();
     this.ivfOptions = options.ivf();
     this.distance = metric.isDistance();
-    this.int8 = options.storage() == VectorStorage.INT8;
-    this.rerank = int8 && options.oversample() > 0;
+    this.codes = options.storage().scansCodes();
+    this.rerank = codes && options.oversample() > 0;
     this.poolSize = rerank ? (int) Math.min(Integer.MAX_VALUE, (long) k * options.oversample()) : k;
     this.query = query;
     this.queryNormSq = queryNormSq;
@@ -141,7 +141,7 @@ final class SegmentSearch {
       return;
     }
     Segment seg = v.segment();
-    Int8Query prepared = int8 && seg.hasCodes() ? seg.prepareInt8(query) : null;
+    CodeScan prepared = codes ? seg.codeScan(query, queryNormSq, distance) : null;
     float[] scores = new float[lists.lists()];
     lists.scoreCentroids(KERNELS, query, distance, scores);
     int[] best = bestLists(scores, Math.min(ivfOptions.nprobe(), scores.length));
@@ -216,7 +216,7 @@ final class SegmentSearch {
       SegmentView v, @Nullable SegmentFilter f, PriorityQueue<Candidate> pool, float[] block)
       throws IOException {
     Segment seg = v.segment();
-    Int8Query prepared = int8 && seg.hasCodes() ? seg.prepareInt8(query) : null;
+    CodeScan prepared = codes ? seg.codeScan(query, queryNormSq, distance) : null;
     scanRange(v, f, 0, seg.rows(), prepared, pool, block);
   }
 
@@ -231,7 +231,7 @@ final class SegmentSearch {
       @Nullable SegmentFilter f,
       int from,
       int to,
-      @Nullable Int8Query prepared,
+      @Nullable CodeScan prepared,
       PriorityQueue<Candidate> pool,
       float[] block)
       throws IOException {
@@ -244,7 +244,7 @@ final class SegmentSearch {
     for (int start = from; start < to; start += block.length) {
       int n = Math.min(block.length, to - start);
       if (prepared != null) {
-        seg.scoreRowsInt8(prepared, queryNormSq, distance, start, n, block);
+        prepared.scoreRows(start, n, block);
       } else {
         seg.scoreRows(query, queryNormSq, distance, start, n, block);
       }
@@ -272,7 +272,7 @@ final class SegmentSearch {
       BitSet rows,
       int from,
       int to,
-      @Nullable Int8Query prepared,
+      @Nullable CodeScan prepared,
       PriorityQueue<Candidate> pool,
       float[] block)
       throws IOException {
@@ -282,7 +282,7 @@ final class SegmentSearch {
         continue;
       }
       if (prepared != null) {
-        seg.scoreRowsInt8(prepared, queryNormSq, distance, row, 1, block);
+        prepared.scoreRows(row, 1, block);
       } else {
         seg.scoreRows(query, queryNormSq, distance, row, 1, block);
       }
@@ -301,7 +301,7 @@ final class SegmentSearch {
     }
   }
 
-  /** The candidate with its float32 score, when its segment has int8 codes. */
+  /** The candidate with its float32 score, when its segment has codes. */
   private Candidate rescore(Candidate c) {
     SegmentView v = Objects.requireNonNull(c.segment());
     if (!v.segment().hasCodes()) {

@@ -144,7 +144,17 @@ The graph is faster on SIFT, and the lists are faster on GloVe, where the graph 
 | int8, no rerank | 128 | 0.9736 | 0.9476 | — | — |
 | int8, float32 rerank of 4 × k (default) | 128 | 1.0000 | 0.9991 | 4.62 ms | 2.7 to 2.8 times faster |
 
-The float32 vectors stay in the segment for the rerank, so int8 reduces the bytes that a search reads, not the disk use ([int8-quantization.md](../benchmarks/reports/int8-quantization.md), [cold-read.md](../benchmarks/reports/cold-read.md)). Product quantization is Phase 7 item 3 of [plan.md](plan.md). Fewer dimensions are in the backlog.
+The float32 vectors stay in the segment for the rerank, so int8 reduces the bytes that a search reads, not the disk use ([int8-quantization.md](../benchmarks/reports/int8-quantization.md), [cold-read.md](../benchmarks/reports/cold-read.md)).
+
+Product quantization against int8 and float32, full datasets, one run ([pq-quantization.md](../benchmarks/reports/pq-quantization.md)); p50 with the default rerank of 4 × k:
+
+| Data | Scan bytes per row: float32, int8, PQ | recall@10: int8, PQ | p50: float32, int8, PQ |
+|---|---|---|---|
+| SIFT-1M | 512, 128, 32 | 1.0000, 0.9763 | 30.91, 22.57, 29.95 ms |
+| GloVe-100 | 400, 100, 25 | 0.9997, 0.8508 | 31.88, 25.44, 26.31 ms |
+| FiQA-768 | 3,072, 768, 192 | 1.0000, 0.9990 | 11.35, 7.07, 18.20 ms |
+
+PQ reads 4 times fewer bytes than int8, but it is not faster when the data is in memory, because each row needs one table lookup per sub-vector in a scalar loop, and int8 uses SIMD integer products. Its recall is lower, most on GloVe-100. Int8 stays the recommended quantization ([ADR-0005](adr/0005-quantization.md) decision 8). Fewer dimensions are in the backlog.
 
 ### 4. When you do not need a vector database
 

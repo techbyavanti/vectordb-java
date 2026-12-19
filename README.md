@@ -14,7 +14,7 @@ Latest release: [v0.6.0](https://github.com/techbyavanti/vectordb-java/releases/
 | **What it is** | A database library (`vectordb-core`), an HTTP service (Spring Boot), and a React web UI. The core library uses only JDK packages and the SQLite JDBC driver. |
 | **Data** | Public benchmark sets: SIFT-1M and GloVe-100 for speed and recall; BEIR SciFact, NFCorpus, and FiQA, with human relevance judgments, for search quality. |
 | **Scope** | Durable storage with crash recovery, HNSW per segment, int8 quantization, filtered search with a metadata index, BM25, weighted Reciprocal Rank Fusion, an HTTP API, and a web UI. |
-| **Engineering** | 12 Architecture Decision Records, 36 lessons in STARR format, 233 Java tests, 20 UI unit tests, and 2 browser tests, zero-warning build with Error Prone, NullAway, and ArchUnit, and CI on JDK 25 that runs the browser test against the Docker image. |
+| **Engineering** | 12 Architecture Decision Records, 37 lessons in STARR format, 241 Java tests, 20 UI unit tests, and 2 browser tests, zero-warning build with Error Prone, NullAway, and ArchUnit, and CI on JDK 25 that runs the browser test against the Docker image. |
 | **Run it** | `scripts/run.sh start --docker` on a laptop. |
 
 ## Where to start
@@ -32,7 +32,7 @@ Latest release: [v0.6.0](https://github.com/techbyavanti/vectordb-java/releases/
 - **Search internals.** An HNSW graph or IVF lists in each segment file, a filter planner that selects an exact scan or the graph from the selectivity of the filter, and an in-memory metadata index per segment. See [ADR-0004](docs/adr/0004-approximate-index.md).
 - **Relevance measurement.** Ranking metrics checked against `pytrec_eval`, and BM25 and hybrid search measured on three BEIR data sets. The standard fusion setting lost to vector search; the measured default wins on all three sets. See [docs/EVALUATION.md](docs/EVALUATION.md).
 - **Performance work with evidence.** Each change is measured against its baseline in the same run: background compaction, keyword query plans, scan kernels with the Vector API, and the metadata index. See [benchmarks/reports/](benchmarks/reports/).
-- **Retrieval trade-offs, measured.** What the core data structures save, how much smaller embeddings cost in recall, and how fast an exact scan is without any index. How a graph (HNSW) and clusters (IVF) compare on three data sets: HNSW is faster on SIFT, IVF on GloVe, and the IVF index is 4 to 149 times smaller. The comparison with index libraries is open work. See [Results by learning outcome](docs/EVALUATION.md#results-by-learning-outcome).
+- **Retrieval trade-offs, measured.** What the core data structures save, how much smaller embeddings cost in recall (int8, and product quantization, which reads 16 times fewer bytes but was not faster when the data is in memory), and how fast an exact scan is without any index. How a graph (HNSW) and clusters (IVF) compare on three data sets: HNSW is faster on SIFT, IVF on GloVe, and the IVF index is 4 to 149 times smaller. The comparison with index libraries is open work. See [Results by learning outcome](docs/EVALUATION.md#results-by-learning-outcome).
 - **Research-based design.** Each feature starts with a comparison of mature systems, such as Lucene, hnswlib, Qdrant, Weaviate, Chroma, RocksDB, and SQLite, recorded in an ADR. See [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) and [docs/REFERENCES.md](docs/REFERENCES.md).
 
 ## How it works
@@ -145,7 +145,7 @@ API documentation: `http://localhost:8080/swagger-ui.html`. [docs/runbook.md](do
 | [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md) | Rules that must not change, operational facts, and known limitations |
 | [docs/plan.md](docs/plan.md) | Phases, status, backlog, and the change log of the plan |
 | [docs/adr/](docs/adr) | One Architecture Decision Record for each decision, with its measurements |
-| [docs/lessons-learned.md](docs/lessons-learned.md) | 36 lessons in STARR format |
+| [docs/lessons-learned.md](docs/lessons-learned.md) | 37 lessons in STARR format |
 | [docs/runbook.md](docs/runbook.md) | Step-by-step instructions for each task |
 | [docs/engineering-standards.md](docs/engineering-standards.md) | The full code rules |
 

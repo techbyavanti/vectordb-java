@@ -21,6 +21,8 @@ import java.nio.ByteOrder;
  * codesOffset       (int8 only) codes uint8[rows * dim]   (aligned to 64 bytes)
  * graphOffset       (HNSW only) graph section, see below (8-byte aligned)
  * ivfOffset         (IVF only) lists int32, centroids float32[lists * dim], starts int32[lists + 1]
+ * pqOffset          (PQ only) subspaces int32, centroids int32, codebooks float32[centroids * dim],
+ *                   then (aligned to 64 bytes) codes uint8[rows * subspaces]
  * footerOffset      footer: magic, algorithm (0 = CRC32C), checksum
  * </pre>
  *
@@ -37,6 +39,9 @@ import java.nio.ByteOrder;
  * each list, with the row count at the end: the rows of the segment are in list order. A segment
  * without lists has 0 in {@code H_IVF}; segments written before this section have 0 there, because
  * the header is zero-filled, so the format version did not change.
+ *
+ * <p>The PQ section (ADR-0005, decision 8) holds the codebook of each sub-vector ({@link PqCodes})
+ * and one byte per sub-vector and row. Like {@code H_IVF}, {@code H_PQ} is 0 in older files.
  *
  * <p>The int8 section (ADR-0005) holds the per-dimension ranges of {@link Int8Quantizer}, the
  * squared norm of each decoded vector (for L2), and the codes. A segment without codes has 0 in
@@ -75,7 +80,8 @@ final class SegmentFormat {
   static final int H_CODES = 88;
   static final int H_GRAPH = 96;
   static final int H_IVF = 104;
-  static final int HEADER_USED = 112;
+  static final int H_PQ = 112;
+  static final int HEADER_USED = 120;
   static final int GRAPH_HEADER_BYTES = 16;
   static final int CODES_ALIGN = 64;
 

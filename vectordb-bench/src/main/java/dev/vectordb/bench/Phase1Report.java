@@ -70,7 +70,7 @@ public final class Phase1Report {
       }
       System.err.println("dataset " + name + ": Phase 0 in-memory scan");
       double base = (double) Objects.requireNonNull(BaselineReport.run(d, k, warmup).get("p50 ms"));
-      for (VectorStorage storage : VectorStorage.values()) {
+      for (VectorStorage storage : List.of(VectorStorage.FLOAT32, VectorStorage.INT8)) {
         Path dir = work.resolve(name + "-" + storage.name().toLowerCase(Locale.ROOT));
         BenchCli.deleteTree(dir);
         // Exact search: these reports measure scans, not the HNSW index.

@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 - **IVF index** (ADR-0004 decision 9): `CollectionOptions.withIndex(IndexKind.IVF)` gives each segment of at least 5,000 rows k-means lists, with the rows in list order; `IvfOptions` sets `nprobe` (default 32) and `minRows`. Core library only; the HTTP API keeps HNSW.
 - `IvfReport` (`benchmarks/reports/ivf-hnsw.md`): HNSW and IVF on the same data in one run, with recall, latency, index size, and build time.
+- **Product quantization** (ADR-0005 decision 8): `VectorStorage.PQ` stores one byte per sub-vector of 4 dimensions (`PqOptions`), written by the merge thread, and reranks with float32. Core library only.
+- `QuantizationReport` measures PQ beside float32 and int8 (`benchmarks/reports/pq-quantization.md`), with `--storages`, `--name`, and `--limit all`.
 
 ### Changed
 

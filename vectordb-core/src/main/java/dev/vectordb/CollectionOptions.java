@@ -14,14 +14,16 @@ import java.util.TreeSet;
  * @param segmentsPerTier segments of one size tier that start a compaction, and segments per merge
  *     ({@link CompactionPolicy})
  * @param storage vector storage of the segments; fixed when the collection is created
- * @param oversample with {@link VectorStorage#INT8}: the int8 scan keeps {@code k * oversample}
- *     candidates, which are then reranked with float32. 0 turns rerank off (int8 scores only).
+ * @param oversample with {@link VectorStorage#INT8} or {@link VectorStorage#PQ}: the scan of the
+ *     codes keeps {@code k * oversample} candidates, which are then reranked with float32. 0 turns
+ *     rerank off (code scores only).
  * @param durability when a write is forced to disk
  * @param syncInterval with {@link Durability#INTERVAL}: the time between two background drains
  * @param hnsw the HNSW settings (ADR-0004)
  * @param index the approximate index that the merge thread builds for large segments; {@link
  *     IndexKind#HNSW} by default
  * @param ivf the IVF settings, used with {@link IndexKind#IVF} and to search segments with lists
+ * @param pq the product-quantization settings, used with {@link VectorStorage#PQ}
  * @param compaction where compactions run; {@link Compaction#BACKGROUND} by default
  * @param indexedFields metadata fields with an index for filters (ADR-0004 decision 7); fixed when
  *     the collection is created. Empty by default.
@@ -36,6 +38,7 @@ public record CollectionOptions(
     HnswOptions hnsw,
     IndexKind index,
     IvfOptions ivf,
+    PqOptions pq,
     Compaction compaction,
     Set<String> indexedFields) {
   /** Default rerank oversample factor (ADR-0005; set by the Phase 1 measurement). */
@@ -65,6 +68,7 @@ public record CollectionOptions(
     Objects.requireNonNull(hnsw, "hnsw");
     Objects.requireNonNull(index, "index");
     Objects.requireNonNull(ivf, "ivf");
+    Objects.requireNonNull(pq, "pq");
     Objects.requireNonNull(compaction, "compaction");
     indexedFields = Collections.unmodifiableSet(new TreeSet<>(indexedFields));
     for (String field : indexedFields) {
@@ -86,6 +90,7 @@ public record CollectionOptions(
         HnswOptions.DEFAULT,
         IndexKind.HNSW,
         IvfOptions.DEFAULT,
+        PqOptions.DEFAULT,
         Compaction.BACKGROUND,
         Set.of());
   }
@@ -116,6 +121,7 @@ public record CollectionOptions(
         hnsw,
         index,
         ivf,
+        pq,
         compaction,
         indexedFields);
   }
@@ -132,6 +138,7 @@ public record CollectionOptions(
         hnsw,
         index,
         ivf,
+        pq,
         compaction,
         indexedFields);
   }
@@ -148,6 +155,7 @@ public record CollectionOptions(
         newHnsw,
         index,
         ivf,
+        pq,
         compaction,
         indexedFields);
   }
@@ -164,6 +172,7 @@ public record CollectionOptions(
         hnsw,
         newIndex,
         ivf,
+        pq,
         compaction,
         indexedFields);
   }
@@ -180,6 +189,24 @@ public record CollectionOptions(
         hnsw,
         index,
         newIvf,
+        pq,
+        compaction,
+        indexedFields);
+  }
+
+  /** These options with other product-quantization settings. */
+  public CollectionOptions withPq(PqOptions newPq) {
+    return new CollectionOptions(
+        memtableLimit,
+        segmentsPerTier,
+        storage,
+        oversample,
+        durability,
+        syncInterval,
+        hnsw,
+        index,
+        ivf,
+        newPq,
         compaction,
         indexedFields);
   }
@@ -196,6 +223,7 @@ public record CollectionOptions(
         hnsw,
         index,
         ivf,
+        pq,
         newCompaction,
         indexedFields);
   }
@@ -212,6 +240,7 @@ public record CollectionOptions(
         hnsw,
         index,
         ivf,
+        pq,
         compaction,
         fields);
   }
