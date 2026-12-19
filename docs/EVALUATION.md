@@ -44,17 +44,17 @@ GloVe needs a larger `efSearch` than SIFT for the same recall. A larger `M` is n
 
 ### Filtered search and the metadata index
 
-Report: [metadata-index.md](../benchmarks/reports/metadata-index.md). SIFT-1M, 300 queries, filter `bucket < p` on an indexed field. Each query runs the filter with the index and without it, on the same collection.
+Report: [metadata-index.md](../benchmarks/reports/metadata-index.md). SIFT-1M, 300 queries, filter `bucket < p` on an indexed field, with the index and without it, on the same collection. Median p50 of three runs of each strategy.
 
-| Filter keeps | No index (AUTO) | Index (AUTO) | Speedup |
+| Filter keeps | Exact scan, no index | AUTO, index | Speedup |
 |---|---|---|---|
-| 1% | 35.9 ms | 1.32 ms | 27 |
-| 2% | 36.5 ms | 2.55 ms | 14 |
-| 10% | 26.3 ms | 9.96 ms | 2.6 |
-| 50% | 5.67 ms | 4.75 ms | 1.2 |
-| 90% | 3.27 ms | 3.51 ms | 0.9 |
+| 1% | 32.98 ms | 0.51 ms | 65 |
+| 2% | 32.41 ms | 0.97 ms | 33 |
+| 10% | 30.92 ms | 9.49 ms | 3.3 |
+| 50% | 30.90 ms | 4.68 ms (graph) | 6.6 |
+| 90% | 30.73 ms | 3.03 ms (graph) | 10 |
 
-Recall@10 is the same with and without the index at each point. The index helps most for selective filters. [ADR-0004](adr/0004-approximate-index.md) has the full table and one open item.
+Recall@10 is the same with and without the index at each point. The index helps most for selective filters; above 15%, `AUTO` uses the graph. [ADR-0004](adr/0004-approximate-index.md) has the full table.
 
 ### Relevance: keyword, vector, and hybrid search
 
@@ -118,7 +118,7 @@ The plan names four learning outcomes ([plan.md](plan.md), section 1). This sect
 | Data structure | Effect | Cost | Report |
 |---|---|---|---|
 | HNSW graph in each segment | SIFT-1M: recall@10 0.961 at 1.81 ms, 18.5 times faster than exact search | Level-0 graph of 126.7 MB beside 512 MB of float32 vectors; build time in the background merges | [hnsw.md](../benchmarks/reports/hnsw.md) |
-| Metadata index in each segment | A 1% filter on SIFT-1M: 1.32 ms against 35.9 ms (27 times) | 1.48 s at open to build the index for 1,000,000 rows and one field | [metadata-index.md](../benchmarks/reports/metadata-index.md) |
+| Metadata index in each segment | A 1% filter on SIFT-1M: 0.51 ms against 32.98 ms (65 times) | 1.27 to 2.80 s at open to build the index for 1,000,000 rows and one field | [metadata-index.md](../benchmarks/reports/metadata-index.md) |
 | Immutable segments with background merges | Longest write wait during a SIFT-1M load: 0.55 s against 380.8 s | Merge work in the background, and disk space for the new file until the merge commits | [write-stall.md](../benchmarks/reports/write-stall.md) |
 | Inverted index (FTS5) with pruned common terms | FiQA keyword p50: 16.6 ms against 49.4 ms, with the same nDCG@10 | None measured | [keyword-pruning.md](../benchmarks/reports/keyword-pruning.md) |
 
@@ -154,4 +154,5 @@ On one thread, an exact scan of 57,638 vectors at 768 d takes 18.2 ms, with reca
 - Equal-weight RRF with k = 60 is worse than vector search on all three BEIR sets.
 - Int8 without rerank loses 1.6 to 2.3 points of recall@10 against a float query, because the query is rounded to 8 bits.
 - Post-filtering has the lowest p50 from 2% selectivity up, but a p95 up to 62 ms, so the planner does not use it.
-- In the metadata-index run, AUTO with the index is slower than EXACT with the index at 5% and 10% selectivity, although both run the same scan. The cause is not found yet.
+- Without the metadata index, at 5% selectivity, the exact scan is faster than the graph (31.6 against 36.3 ms), so the 3% limit of `AUTO` for a sampled filter is low for SIFT-1M.
+- A query in a benchmark loop is faster or slower depending on the kind of query before it (lesson L35).

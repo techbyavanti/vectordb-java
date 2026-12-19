@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Changed
+
+- `MetadataIndexReport` runs each filter in its own pass of all queries, because the latency of a query depended on the kind of query before it (lesson L35). New options: `--strategies` (for example three runs of each), `--percents`, `--interleave`, and `--keep` (reuse the written collection).
+
+### Fixed
+
+- The Phase 6 open item: `AUTO` with the metadata index is not slower than `EXACT`; the gap came from the benchmark loop. With the index, a 1% filter on SIFT-1M takes 0.51 ms against 32.98 ms without it (ADR-0004).
+
 ## [0.6.0] - 2026-12-18
 
 Phase 6 of `docs/plan.md`: record browsing, a metadata index for filters, and a browser test in CI.

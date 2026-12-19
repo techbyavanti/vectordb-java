@@ -67,10 +67,10 @@ Metadata index:
    - `AUTO` (default): `EXACT` when the selectivity is below 3% (sampled) or 15% (index, decision 7), or at most k rows are expected to match, else `IN_GRAPH`. Set by the measurements below.
 7. **Metadata index** (Phase 6, `MetadataIndex`, `FieldIndex`, `SegmentFilter`):
    - The fields are named when the collection is created (`CollectionOptions.indexedFields`, HTTP `indexedFields`), as in Qdrant and Milvus. They are stored in the collection settings and cannot change, so a field that holds unique text (a title) is indexed only on request. Weaviate's default (all fields) was rejected for an in-memory index: its memory grows with every field.
-   - Each segment builds its index once, from the metadata of its rows, on first use. The open of a collection and the merge thread build it in advance, outside the writer lock, so a merge adds no write stall. On SIFT-1M (1,000,000 rows, one numeric field) the open with the index build takes 1.48 s.
+   - Each segment builds its index once, from the metadata of its rows, on first use. The open of a collection and the merge thread build it in advance, outside the writer lock, so a merge adds no write stall. On SIFT-1M (1,000,000 rows, one numeric field) the open with the index build takes 1.27 to 2.80 s.
    - Strings and booleans map to the sorted rows that hold each value. Numbers (as `double`, as `Filters` compares them) are sorted with their rows, so a range is two binary searches. Lists, maps, and NaN are not indexed; no equality or range filter matches them.
    - `Filters` returns filters that can answer from the index (`IndexableFilter`): equality, `in`, the four range operators, `and` (intersection of the clauses that the index answers), and `or` (union, only when the index answers every clause). The answer is a bit set of rows and a flag: exact, or a superset that the filter checks again (an `and` with a clause on a field without an index; an integer equality above 2^53). Other predicates work as before, without the index.
-   - With an index answer, the selectivity is the exact count, and the exact scan scores only the index rows. Measured, that scan is faster than a block scan of all rows up to 50% selectivity and equal at 90%, so it is used at every selectivity. `AUTO` uses the exact scan below 15% when the index answers (measured crossover between 15% and 20%) and below 3% for a sampled filter.
+   - With an index answer, the selectivity is the exact count, and the exact scan scores only the index rows. Measured, that scan is faster than a block scan of all rows up to 50% selectivity and equal at 90%, so it is used at every selectivity. `AUTO` uses the exact scan below 15% when the index answers (measured crossover between 10% and 20%, see below) and below 3% for a sampled filter.
 8. **Parameters recorded:** `M`, `efConstruction`, `efSearch`, `minRows`, the sweep range, the seed, and recall and latency for each setting, under `benchmarks/reports/`.
 
 ## Evaluation
@@ -155,22 +155,31 @@ Filtered search: `benchmarks/reports/filtered-search.md` (SIFT-1M, 300 queries, 
 - `POST_FILTER` has the lowest p50 from 2% up, but its p95 is 50 to 62 ms from 2% to 20% (a segment with fewer than k matching candidates is scanned in full) and its recall is 0.976 to 0.989. AUTO does not use it. Post-filtering with an in-graph fallback instead of a full scan is in the backlog.
 - Filtered graph search costs more than unfiltered (9.3 ms at 50% against about 5 ms), because each visit decodes metadata. The metadata index (decision 7) removes the sample and the decodes for indexed fields.
 
-Metadata index: `benchmarks/reports/metadata-index.md` (SIFT-1M, 300 queries, metadata `bucket = row % 100` as an indexed field). Each query runs the filter `bucket < p` two ways on the same collection, one after the other: `Filters.lessThan`, which the index answers, and a lambda with the same result, which it cannot read. Reference: `EXACT` without the index. p50 in ms; recall@10 is the same for both filters in every row.
+Metadata index: `benchmarks/reports/metadata-index.md` (SIFT-1M, 300 queries after 50 warm-up queries, metadata `bucket = row % 100` as an indexed field). The filter `bucket < p` runs two ways on the same collection: `Filters.lessThan`, which the index answers, and a lambda with the same result, which it cannot read. Each filter runs all its queries in one pass (lesson L35). Each strategy runs three times, in separate opens, in the order `EXACT`, `AUTO`, `IN_GRAPH`:
 
-| Filter keeps | EXACT, no index | EXACT, index | AUTO, no index | AUTO, index |
-|---|---|---|---|---|
-| 1% | 36.1 | 1.33 | 35.9 | 1.32 |
-| 2% | 32.8 | 2.49 | 36.5 | 2.55 |
-| 5% | 31.4 | 3.86 | 34.0 | 6.15 |
-| 10% | 31.1 | 6.15 | 26.3 | 9.96 |
-| 15% | 31.0 | 8.38 | 17.0 | 11.0 (graph) |
-| 20% | 31.0 | 10.4 | 14.1 | 8.53 (graph) |
-| 50% | 31.0 | 20.7 | 5.67 | 4.75 (graph) |
-| 90% | 30.5 | 31.0 | 3.27 | 3.51 (graph) |
+```
+scripts/run.sh bench MetadataIndexReport --datasets sift-128-euclidean \
+    --strategies EXACT,AUTO,IN_GRAPH,EXACT,AUTO,IN_GRAPH,EXACT,AUTO,IN_GRAPH
+```
 
-- At 1%, AUTO with the index is 27 times faster than without it (1.32 against 35.9 ms), at recall 1.000. The exact scan without an index now takes about 31 to 36 ms (it was about 70 ms in the Phase 2 table above) because of the scan kernels of ADR-0010.
-- The scan of the index rows is faster than the graph at 15% (8.38 against 11.0 ms) and slower at 20% (10.4 against 8.53 ms), so the `AUTO` limit with the index is 15%. At 15% the selectivity equals the limit, so `AUTO` used the graph.
-- Open item: at 5% and 10%, `AUTO` with the index (6.15 and 9.96 ms) is slower than `EXACT` with the index (3.86 and 6.15 ms), although both run the same scan of the index rows. The two strategies run in separate opens of the collection. The cause is not found yet.
+Median p50 of the three runs, in ms. Reference for recall: the first `EXACT` run without the index; recall@10 is 1.000 unless shown in brackets, and the same for both filters.
+
+| Filter keeps | EXACT, no index | EXACT, index | IN_GRAPH, index | AUTO, index | AUTO / faster of EXACT and IN_GRAPH |
+|---|---|---|---|---|---|
+| 1% | 32.98 | 0.52 | 47.55 | 0.51 | 0.99 |
+| 2% | 32.41 | 0.96 | 34.43 | 0.97 | 1.02 |
+| 5% | 31.55 | 4.55 | 19.55 | 4.77 | 1.05 |
+| 10% | 30.92 | 8.90 | 12.25 | 9.49 | 1.07 |
+| 15% | 30.85 | 11.30 | 10.24 | 9.18 (graph) [0.999] | 0.90 |
+| 20% | 30.65 | 12.42 | 6.92 | 7.31 (graph) [0.999] | 1.06 |
+| 50% | 30.90 | 20.71 | 4.19 | 4.68 (graph) [0.996] | 1.12 |
+| 90% | 30.73 | 31.96 | 2.87 | 3.03 (graph) [0.992] | 1.06 |
+
+- At 1%, the index makes filtered search 65 times faster (`AUTO` 0.51 against `EXACT` without the index 32.98 ms), at recall 1.000. The exact scan without an index takes about 31 to 33 ms (about 70 ms in the Phase 2 table above) because of the scan kernels of ADR-0010.
+- The scan of the index rows is faster than the graph at 10% (8.90 against 12.25 ms) and slower at 15% (11.30 against 10.24 ms). The Phase 6 run, with the two filters query by query in turn, put the crossover between 15% and 20%. The `AUTO` limit stays at 15%: in both runs, the scan and the graph differ by at most 11% between 10% and 20%.
+- `AUTO` is within 7% of the faster strategy at 7 of 8 points. At 50%, its median is 12% higher than `IN_GRAPH`, although both run the same graph search; the three runs overlap (`AUTO` 4.24 to 4.79 ms, `IN_GRAPH` 3.94 to 4.54 ms).
+- Without the index, at 5%, the exact scan (31.55 ms) is faster than the graph (`IN_GRAPH` 37.52 ms, `AUTO` 36.29 ms), so the 3% limit for a sampled filter is low for this data. At 10%, the graph is faster (23.65 against 30.92 ms).
+- The open of the collection, with the index build, took 1.27 to 2.80 s in four runs on 2026-12-18.
 
 ## Consequences
 
@@ -182,7 +191,7 @@ Metadata index: `benchmarks/reports/metadata-index.md` (SIFT-1M, 300 queries, me
 
 ## Alternatives considered
 
-- **Metadata index in the segment file.** No build at open, and no memory for the index. It needs a new segment format version, a migration of old segments, and new crash tests. Deferred: the build at open takes 1.48 s for 1,000,000 rows.
+- **Metadata index in the segment file.** No build at open, and no memory for the index. It needs a new segment format version, a migration of old segments, and new crash tests. Deferred: the build at open takes 1.27 to 2.80 s for 1,000,000 rows.
 - **SQL filters in SQLite (a typed key-value table, as Chroma has).** A SQL result is a set of record IDs, and search works on segment rows, so each query would need a join from IDs to rows; each write would add one row per metadata key. Rejected (ADR-0003 decision 7).
 - **Index every metadata field (Weaviate's default).** No setting to choose, but an in-memory index then grows with every field, also with unique text. Rejected.
 

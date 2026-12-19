@@ -23,7 +23,7 @@ An ADR shows only the current decision. Git keeps the history.
 | 3 | SQLite for metadata and records, keyed by ID | An embedded key-value store; PostgreSQL | SQLite gives transactions, FTS5 keyword search, and schema migrations in one dependency, without a server. It allows one writer for each collection. | [0003](adr/0003-metadata-store-sqlite.md) |
 | 4 | HNSW graph in each large segment file | IVF clusters; product quantization | Recall@10 0.961 at 18.5 times faster than exact on SIFT-1M. Each merge builds a new graph. | [0004](adr/0004-approximate-index.md) |
 | 5 | A filter planner that selects an exact scan or the graph from the selectivity | Always filter in the graph; post-filtering | The planner follows the faster strategy at each measured selectivity. Post-filtering had the lowest p50 but a p95 up to 62 ms. | [0004](adr/0004-approximate-index.md) |
-| 6 | An in-memory metadata index per segment, for fields named at creation | Index every field (Weaviate); SQL filters; the index in the segment file | A 1% filter is 27 times faster on SIFT-1M. Each open builds the index again (1.48 s for 1,000,000 rows). | [0004](adr/0004-approximate-index.md) |
+| 6 | An in-memory metadata index per segment, for fields named at creation | Index every field (Weaviate); SQL filters; the index in the segment file | A 1% filter is 65 times faster on SIFT-1M. Each open builds the index again (1.27 to 2.80 s for 1,000,000 rows). | [0004](adr/0004-approximate-index.md) |
 | 7 | Int8 per-dimension scalar quantization with float32 rerank | One range for all dimensions (Lucene, Qdrant); product quantization | Scanned data is 4 times smaller with recall within 1 point. The segment keeps the float32 vectors for the rerank. | [0005](adr/0005-quantization.md) |
 | 8 | One FTS5 keyword index and weighted RRF (k = 10, keyword weight 0.4) | A separate Lucene index; equal-weight RRF with k = 60 | No second durable store. The weights were measured on three BEIR sets; equal-weight RRF lost to vector search on all three. | [0006](adr/0006-keyword-index-and-hybrid-fusion.md) |
 | 9 | Java 25 (LTS), a JDK-only core with one driver dependency | More libraries in the core | The core stays small and auditable. Features such as the HNSW index and the scan kernels are written in the project. | [0007](adr/0007-java-stack.md) |
@@ -64,6 +64,6 @@ The service has three layers: controllers (HTTP and DTOs only), services, and th
 |---|---|
 | One writer for each collection | SQLite allows one writer. Measured write throughput is about 95,000 records per second with durability per interval. |
 | The service does not embed text | An embedding model is about 400 MB, or a network service. Clients send vectors; the web UI uses stored vectors for "more like this". |
-| The metadata index is rebuilt at each open | A format change and a migration of old segments are not needed. The rebuild takes 1.48 s for 1,000,000 rows. |
+| The metadata index is rebuilt at each open | A format change and a migration of old segments are not needed. The rebuild takes 1.27 to 2.80 s for 1,000,000 rows. |
 | Indexed fields are fixed at creation | The setting is stored with the collection, as the metric and the storage are. |
 | Single node | Replication and sharding are in the backlog of [plan.md](plan.md). |

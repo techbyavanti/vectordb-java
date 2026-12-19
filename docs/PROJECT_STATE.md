@@ -24,7 +24,7 @@ A vector database in Java 25 with three parts:
 | Latest release | [v0.6.0](https://github.com/techbyavanti/vectordb-java/releases/tag/v0.6.0) (2026-12-18), with the server JAR and the web UI build |
 | Development version | `0.7.0-SNAPSHOT` |
 | Done | Phases 0 to 6: evaluation, storage engine, HNSW and hybrid search, service, performance, web UI, record browsing, metadata index, browser test in CI |
-| In development | Phase 7: the `AUTO` filter open item, an IVF index against HNSW, product quantization, and a report of when a vector database is not needed |
+| In development | Phase 7: an IVF index against HNSW, product quantization, and a report of when a vector database is not needed |
 | Backlog | Learned embedding models, fewer dimensions, a larger `M` for GloVe-like data, post-filtering with a graph fallback, replication |
 
 ## Rules that must not change
@@ -62,7 +62,7 @@ A vector database in Java 25 with three parts:
 | Service settings | `VECTORDB_DATA_DIR` (default `./data/collections`), `VECTORDB_API_KEY` (empty: no authentication, with a warning), `VECTORDB_UI_DIR` (empty: no web UI). Limits: 32 MiB body, 1,000 records per batch, `k` up to 1,000. |
 | Ports and endpoints | `8080`. API at `/v1`, health at `/actuator/health/liveness` and `/readiness`, settings at `/actuator/info`, OpenAPI at `/v3/api-docs` and `/swagger-ui.html`, web UI at `/ui/`. |
 | Build tools | JDK 25 and Maven 3.9 for Java; Node.js 24 to build the web UI and run the browser test (Playwright downloads Chromium); a Python virtual environment (`scripts/setup-python.sh`) for the data scripts. |
-| Metadata index | Built in memory for each segment, in advance at open and after each merge, outside the writer lock. 1.48 s for 1,000,000 rows with one indexed field. |
+| Metadata index | Built in memory for each segment, in advance at open and after each merge, outside the writer lock. 1.27 to 2.80 s for 1,000,000 rows with one indexed field. |
 
 ## Known limitations
 
@@ -71,6 +71,6 @@ A vector database in Java 25 with three parts:
 - GloVe-100 needs `efSearch` 320 for recall@10 0.96. A larger `M` is not measured yet.
 - Int8 search without rerank has 1.6 to 2.3 points lower recall@10 than with a float query.
 - The metadata index is rebuilt at each open, and indexed fields cannot change after creation.
-- At 5% and 10% filter selectivity, AUTO with the index is slower than EXACT with the index in one run. The cause is not found yet.
+- Without the metadata index, the 3% limit of `AUTO` for a sampled filter is low for SIFT-1M: at 5%, the exact scan is faster than the graph.
 - The browser test runs only in Chromium, with 25 small records. It checks that the pages work, not search quality or speed.
 - Performance numbers come from one development machine. CI checks correctness, not latency.

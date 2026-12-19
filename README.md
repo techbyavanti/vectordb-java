@@ -14,7 +14,7 @@ Latest release: [v0.6.0](https://github.com/techbyavanti/vectordb-java/releases/
 | **What it is** | A database library (`vectordb-core`), an HTTP service (Spring Boot), and a React web UI. The core library uses only JDK packages and the SQLite JDBC driver. |
 | **Data** | Public benchmark sets: SIFT-1M and GloVe-100 for speed and recall; BEIR SciFact, NFCorpus, and FiQA, with human relevance judgments, for search quality. |
 | **Scope** | Durable storage with crash recovery, HNSW per segment, int8 quantization, filtered search with a metadata index, BM25, weighted Reciprocal Rank Fusion, an HTTP API, and a web UI. |
-| **Engineering** | 12 Architecture Decision Records, 34 lessons in STARR format, 214 Java tests, 20 UI unit tests, and 2 browser tests, zero-warning build with Error Prone, NullAway, and ArchUnit, and CI on JDK 25 that runs the browser test against the Docker image. |
+| **Engineering** | 12 Architecture Decision Records, 35 lessons in STARR format, 214 Java tests, 20 UI unit tests, and 2 browser tests, zero-warning build with Error Prone, NullAway, and ArchUnit, and CI on JDK 25 that runs the browser test against the Docker image. |
 | **Run it** | `scripts/run.sh start --docker` on a laptop. |
 
 ## Where to start
@@ -73,7 +73,7 @@ All numbers come from [benchmarks/reports/](benchmarks/reports/), with the basel
 | Topic | Before | After | Data |
 |---|---|---|---|
 | HNSW search, recall@10 0.961 | Exact scan | 18.5 times faster | SIFT-1M |
-| Filtered search, 1% of rows match | 35.9 ms (no index) | 1.32 ms (metadata index), same recall | SIFT-1M |
+| Filtered search, 1% of rows match | 32.98 ms (no index) | 0.51 ms (metadata index), same recall | SIFT-1M |
 | Hybrid search nDCG@10 | Vector 0.407 (equal-weight RRF: 0.354) | 0.408 | BEIR FiQA |
 | Keyword search p50 | 49.4 ms | 16.6 ms, same nDCG@10 | BEIR FiQA |
 | Keyword search under load | 7 queries/s | 51 queries/s | FiQA over HTTP |
@@ -144,7 +144,7 @@ API documentation: `http://localhost:8080/swagger-ui.html`. [docs/runbook.md](do
 | [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md) | Rules that must not change, operational facts, and known limitations |
 | [docs/plan.md](docs/plan.md) | Phases, status, backlog, and the change log of the plan |
 | [docs/adr/](docs/adr) | One Architecture Decision Record for each decision, with its measurements |
-| [docs/lessons-learned.md](docs/lessons-learned.md) | 34 lessons in STARR format |
+| [docs/lessons-learned.md](docs/lessons-learned.md) | 35 lessons in STARR format |
 | [docs/runbook.md](docs/runbook.md) | Step-by-step instructions for each task |
 | [docs/engineering-standards.md](docs/engineering-standards.md) | The full code rules |
 
@@ -153,7 +153,7 @@ API documentation: `http://localhost:8080/swagger-ui.html`. [docs/runbook.md](do
 - One process owns a data directory. There is no replication or sharding.
 - The service does not embed text. Vector search needs a vector from the client.
 - The fast scan loops need `--add-modules jdk.incubator.vector`; without it, scalar loops run.
-- The metadata index is in memory: each open builds it again (1.48 s for 1,000,000 rows with one indexed field).
+- The metadata index is in memory: each open builds it again (1.27 to 2.80 s for 1,000,000 rows with one indexed field).
 - Performance numbers come from one development machine. CI checks correctness, not latency.
 
 For the full list, see [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md).
