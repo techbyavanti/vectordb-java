@@ -23,16 +23,18 @@ This document lists the papers and the open-source systems that the project used
 |---|---|---|
 | [Apache Lucene](https://github.com/apache/lucene) | One HNSW graph per segment, the neighbor-list repair rule, tiered merges, carried deletes in background merges, the visit limit of filtered graph search, the Vector API path loaded at run time, `IndexOrDocValuesQuery` | ADR-0001, ADR-0004, ADR-0010 |
 | [hnswlib](https://github.com/nmslib/hnswlib) | The HNSW parameters (`M`, `ef_construction`) and the neighbor-selection heuristic | ADR-0004 |
-| [JVector](https://github.com/datastax/jvector) | Compared for graph design and native scoring; deferred | ADR-0004, ADR-0010 |
+| [JVector](https://github.com/datastax/jvector) | Compared for graph design and native scoring; the PQ k-means iterations and uneven sub-vectors | ADR-0004, ADR-0005, ADR-0010 |
 | [LevelDB](https://github.com/google/leveldb) and [RocksDB](https://github.com/facebook/rocksdb) | Log frame checksums, group commit, one log file per memtable | ADR-0001 |
 | [SQLite](https://sqlite.org/) | The records table, the manifest, FTS5 with `bm25()`, `fts5vocab`, and `ORDER BY rank` | ADR-0003, ADR-0006 |
 | [Qdrant](https://github.com/qdrant/qdrant) | The resource layout of the HTTP API, the scroll API, payload indexes and the cardinality plan, weighted RRF, int8 scoring with an 8-bit query, the web UI served by the server | ADR-0004, ADR-0006, ADR-0009, ADR-0010, ADR-0011 |
 | [Weaviate](https://github.com/weaviate/weaviate) | Filterable indexes by default, the cursor API, hybrid search with `alpha` | ADR-0004, ADR-0006, ADR-0009 |
 | [Chroma](https://github.com/chroma-core/chroma) | The metadata schema in SQLite, the filter syntax (`$eq`, `$in`, `$and`, ...), a pool of read connections | ADR-0003, ADR-0006, ADR-0009 |
-| [Milvus](https://github.com/milvus-io/milvus) | Scalar index types for filters | ADR-0004 |
+| [Milvus](https://github.com/milvus-io/milvus) | Scalar index types for filters; IVF parameters and the interim index of growing segments | ADR-0004 |
+| [pgvector](https://github.com/pgvector/pgvector) | The IVF list count guide, spherical k-means for cosine and inner product | ADR-0004 |
+| [LanceDB](https://github.com/lancedb/lance) | IVF partition size and training sample | ADR-0004 |
 | [Elasticsearch](https://github.com/elastic/elasticsearch) | The RRF retriever and its weights, durability per request and per interval | ADR-0001, ADR-0006 |
 | [PostgreSQL](https://www.postgresql.org/) | Asynchronous commit (durability per interval) | ADR-0001 |
-| [FAISS](https://github.com/facebookresearch/faiss) | Compared for scan kernels | ADR-0010 |
+| [FAISS](https://github.com/facebookresearch/faiss) | Compared for scan kernels; the k-means defaults of IVF and PQ; the PQ table scan; the exact and HNSW baselines of the report of when a database is not needed (`faiss-cpu` 1.16.1) | ADR-0004, ADR-0005, ADR-0010, ADR-0013 |
 | [pytrec_eval](https://github.com/cvangysel/pytrec_eval) ([trec_eval](https://github.com/usnistgov/trec_eval)) | The reference for the Java ranking metrics | [metrics-crosscheck.md](../benchmarks/reports/metrics-crosscheck.md) |
 | [Qdrant web UI](https://github.com/qdrant/qdrant-web-ui), [elasticvue](https://github.com/cars10/elasticvue), Kibana Console | The web UI delivery and the request console; the browser test setup of elasticvue | ADR-0011, ADR-0012 |
 | [Grafana](https://github.com/grafana/grafana), [Kibana](https://github.com/elastic/kibana) | The browser test tool and its version | ADR-0012 |

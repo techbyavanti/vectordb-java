@@ -32,7 +32,8 @@ An ADR shows only the current decision. Git keeps the history.
 | 12 | Scan kernels: integer int8 products, and a Vector API path loaded at run time | The Vector API as a requirement; a native library | The int8 scan is faster than float32 on warm data. The JVM needs `--add-modules jdk.incubator.vector` for the fast path. | [0010](adr/0010-scan-kernels.md) |
 | 13 | A React web UI served by the service at `/ui/`, on the same origin | Its own container with CORS; UI files in the server JAR | No CORS settings, and the Maven build stays JDK-only. The UI needs Node only to build. | [0011](adr/0011-web-ui.md) |
 | 14 | A Playwright browser test in CI against the Docker image, with a CDP watch of every request | Puppeteer with Vitest; Cypress; a mocked API on the development server | The test checks the image that users run and fails on any failed request. CI downloads Chromium, and only Chromium is tested. | [0012](adr/0012-browser-test-in-ci.md) |
-| 15 | MIT license | Apache 2.0 | Short and permissive. MIT has no express patent grant; Apache 2.0 has one. | [0002](adr/0002-license-mit.md) |
+| 15 | NumPy and FAISS as baselines, in one run with the core library and the service | hnswlib (no wheel); USearch; a Java index library | Up to 100,000 vectors, an exact scan needs no database; FAISS is 2.6 to 3.0 times faster at exact search; the database adds durability, updates, filters, keyword search, and an API. | [0013](adr/0013-baselines-without-a-database.md) |
+| 16 | MIT license | Apache 2.0 | Short and permissive. MIT has no express patent grant; Apache 2.0 has one. | [0002](adr/0002-license-mit.md) |
 
 ## Decisions in more detail
 

@@ -167,7 +167,18 @@ Exact search with no index is the baseline of every report:
 | FiQA-768, durable collection | 57,638 × 768 | 18.2 ms | [hnsw.md](../benchmarks/reports/hnsw.md) |
 | Scan loop, int8 with the Vector API | 100,000 × 768 | 11.5 ms | [scan-kernels.md](../benchmarks/reports/scan-kernels.md) |
 
-On one thread, an exact scan of 57,638 vectors at 768 d takes 18.2 ms, with recall 1.0 and no index to build. A database adds durability, filters, keyword and hybrid search, and an API. A report that compares in-memory brute force, an index library such as hnswlib or FAISS, and this service at 10,000 to 1,000,000 vectors is Phase 7 item 4 of [plan.md](plan.md).
+Against NumPy, FAISS, and this service, on the same SIFT rows in one run, one thread ([no-vectordb.md](../benchmarks/reports/no-vectordb.md), [ADR-0013](adr/0013-baselines-without-a-database.md)); p50 and recall@10:
+
+| Rows | Exact: FAISS flat, NumPy, Java array, core library | FAISS HNSW, `efSearch` 100 | Core library HNSW, `efSearch` 100 | HTTP service |
+|---|---|---|---|---|
+| 10,000 | 0.12, 0.15, 0.36, 0.34 ms | 0.07 ms, 0.999 | 0.09 ms, 0.995 | 1.01 ms, 0.995 |
+| 100,000 | 1.25, 2.17, 3.57, 3.74 ms | 0.17 ms, 0.994 | 0.46 ms, 0.998 | 1.76 ms, 0.998 |
+| 1,000,000 | 12.55, 16.76, 37.05, 33.03 ms | 0.22 ms, 0.974 | 2.55 ms, 0.991 | 2.53 ms, 0.991 |
+
+- Up to 100,000 vectors, an exact scan in memory takes at most a few milliseconds at recall 1.0: no index and no database are needed for speed.
+- At 1,000,000 vectors, an index is needed. FAISS HNSW (one graph) is 12 to 14 times faster than this project's per-segment graphs, at lower recall.
+- FAISS exact search is 2.6 to 3.0 times faster than the Java scan. The HTTP API adds about 1 ms per query.
+- A database is needed for what a library does not give: writes that survive a crash, updates and deletes, metadata filters, keyword and hybrid search, and access from other processes. [ADR-0013](adr/0013-baselines-without-a-database.md) has the feature table and the guide.
 
 ## Negative and open results
 
@@ -176,3 +187,4 @@ On one thread, an exact scan of 57,638 vectors at 768 d takes 18.2 ms, with reca
 - Post-filtering has the lowest p50 from 2% selectivity up, but a p95 up to 62 ms, so the planner does not use it.
 - Without the metadata index, at 5% selectivity, the exact scan is faster than the graph (31.6 against 36.3 ms), so the 3% limit of `AUTO` for a sampled filter is low for SIFT-1M.
 - A query in a benchmark loop is faster or slower depending on the kind of query before it (lesson L35).
+- FAISS exact search is 2.6 to 3.0 times faster than the Java scan, and FAISS HNSW with one graph is 12 to 14 times faster than per-segment graphs at 1,000,000 rows (ADR-0013).

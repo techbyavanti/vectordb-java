@@ -6,7 +6,6 @@ import dev.vectordb.eval.FloatMatrix;
 import dev.vectordb.eval.Report;
 import dev.vectordb.eval.VecsIO;
 import java.io.IOException;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -44,7 +43,7 @@ public final class LoadTestReport {
   private static final int UPSERT_BATCH = 500;
   private static final List<String> MODES = List.of("vector", "keyword", "hybrid");
 
-  private static final ObjectMapper JSON = new ObjectMapper();
+  private static final ObjectMapper JSON = BenchServer.JSON;
 
   private LoadTestReport() {}
 
@@ -112,12 +111,18 @@ public final class LoadTestReport {
     HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     for (boolean virtual : new boolean[] {false, true}) {
       String threads = virtual ? "virtual" : "platform";
-      int port = freePort();
+      int port = BenchServer.freePort();
       System.err.println("server (" + threads + " threads) on port " + port);
-      Process server = startServer(serverJar, data, port, virtual, work.resolve(threads + ".log"));
+      Process server =
+          BenchServer.start(
+              serverJar,
+              data,
+              port,
+              List.of("--spring.threads.virtual.enabled=" + virtual),
+              work.resolve(threads + ".log"));
       try {
         URI base = URI.create("http://localhost:" + port);
-        waitUntilReady(http, base);
+        BenchServer.waitUntilReady(http, base);
         if (!virtual) {
           Map<String, Object> ingest = load(http, base, d, docs, docIds);
           ingest.put("threads", threads);
@@ -149,49 +154,14 @@ public final class LoadTestReport {
     System.err.println("wrote " + out.resolve("load-test.md"));
   }
 
-  private static Process startServer(Path jar, Path data, int port, boolean virtual, Path log)
-      throws IOException {
-    Files.createDirectories(log.getParent());
-    return new ProcessBuilder(
-            "java",
-            "-Xmx4g",
-            "--enable-native-access=ALL-UNNAMED",
-            "--add-modules",
-            "jdk.incubator.vector",
-            "-jar",
-            jar.toString(),
-            "--server.port=" + port,
-            "--vectordb.data-dir=" + data.toAbsolutePath(),
-            "--spring.threads.virtual.enabled=" + virtual,
-            "--logging.structured.format.console=")
-        .redirectErrorStream(true)
-        .redirectOutput(log.toFile())
-        .start();
-  }
-
-  private static void waitUntilReady(HttpClient http, URI base) throws InterruptedException {
-    HttpRequest ready = HttpRequest.newBuilder(base.resolve("/actuator/health/readiness")).build();
-    IOException last = null;
-    for (int i = 0; i < 240; i++) {
-      try {
-        if (http.send(ready, HttpResponse.BodyHandlers.discarding()).statusCode() == 200) {
-          return;
-        }
-      } catch (IOException notYetListening) {
-        last = notYetListening; // reported below if the server never becomes ready
-      }
-      Thread.sleep(500);
-    }
-    throw new IllegalStateException("server did not become ready at " + base, last);
-  }
-
   /** Creates the collection and upserts every document in batches; returns the ingest row. */
   private static Map<String, Object> load(
       HttpClient http, URI base, BeirDataset d, FloatMatrix docs, List<String> ids)
       throws IOException, InterruptedException {
-    send(
+    BenchServer.send(
         http,
-        put(base, "/v1/collections/" + COLLECTION, Map.of("dim", docs.dim(), "metric", "cosine")),
+        BenchServer.put(
+            base, "/v1/collections/" + COLLECTION, Map.of("dim", docs.dim(), "metric", "cosine")),
         201);
     long start = System.nanoTime();
     for (int from = 0; from < docs.rows(); from += UPSERT_BATCH) {
@@ -200,13 +170,15 @@ public final class LoadTestReport {
         BeirDataset.Doc doc = Objects.requireNonNull(d.corpus().get(ids.get(i)), ids.get(i));
         batch.add(Map.of("id", ids.get(i), "vector", docs.row(i), "text", doc.fullText()));
       }
-      send(
+      BenchServer.send(
           http,
-          put(base, "/v1/collections/" + COLLECTION + "/records", Map.of("records", batch)),
+          BenchServer.put(
+              base, "/v1/collections/" + COLLECTION + "/records", Map.of("records", batch)),
           200);
     }
     double seconds = (System.nanoTime() - start) / 1e9;
-    send(http, post(base, "/v1/collections/" + COLLECTION + "/flush", Map.of()), 204);
+    BenchServer.send(
+        http, BenchServer.post(base, "/v1/collections/" + COLLECTION + "/flush", Map.of()), 204);
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("operation", "upsert (batches of " + UPSERT_BATCH + ")");
     row.put("clients", 1);
@@ -271,36 +243,5 @@ public final class LoadTestReport {
     }
     double[] lat = all.stream().mapToDouble(Double::doubleValue).toArray();
     return new Point(lat.length / (measure.toNanos() / 1e9), lat, errors.get());
-  }
-
-  private static HttpRequest put(URI base, String path, Object body) throws IOException {
-    return json(base, path)
-        .PUT(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)))
-        .build();
-  }
-
-  private static HttpRequest post(URI base, String path, Object body) throws IOException {
-    return json(base, path)
-        .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)))
-        .build();
-  }
-
-  private static HttpRequest.Builder json(URI base, String path) {
-    return HttpRequest.newBuilder(base.resolve(path)).header("Content-Type", "application/json");
-  }
-
-  private static void send(HttpClient http, HttpRequest request, int expected)
-      throws IOException, InterruptedException {
-    HttpResponse<String> r = http.send(request, HttpResponse.BodyHandlers.ofString());
-    if (r.statusCode() != expected) {
-      throw new IOException(
-          request.method() + " " + request.uri() + ": " + r.statusCode() + " " + r.body());
-    }
-  }
-
-  private static int freePort() throws IOException {
-    try (ServerSocket s = new ServerSocket(0)) {
-      return s.getLocalPort();
-    }
   }
 }

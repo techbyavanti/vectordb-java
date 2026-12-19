@@ -6,3 +6,5 @@ bm25s==0.2.6
 PyStemmer==2.2.0.3
 # Embeddings for the hybrid-search evaluation (ONNX Runtime; no PyTorch).
 fastembed==0.9.1
+# Index library for the report of when a vector database is not needed (ADR-0013).
+faiss-cpu==1.16.1

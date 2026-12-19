@@ -1,0 +1,292 @@
+{
+  "title" : "When a vector database is not needed",
+  "generated" : "2026-12-19T04:54:09.173132Z",
+  "environment" : {
+    "java.version" : "26.0.1",
+    "java.vm" : "OpenJDK 64-Bit Server VM 26.0.1",
+    "os" : "Mac OS X 26.5.1 aarch64",
+    "cpus" : 10,
+    "max_heap_mb" : 10240,
+    "jvm_args" : [ "-Xmx10g", "--enable-native-access=ALL-UNNAMED", "--add-modules=jdk.incubator.vector" ]
+  },
+  "params" : {
+    "dataset" : "sift-128-euclidean",
+    "k" : 10,
+    "queries" : 1000,
+    "warmup queries" : 200,
+    "threads" : 1,
+    "HNSW M, efConstruction (all graphs)" : "16, 100"
+  },
+  "results" : [ {
+    "rows" : 10000,
+    "option" : "numpy exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 0.14566723257303238,
+    "p95 ms" : 0.20029209554195404,
+    "load or build s" : 0.0013274173252284527,
+    "data and index MB" : 5.16,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "faiss flat",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 0.12283399701118469,
+    "p95 ms" : 0.128250103443861,
+    "load or build s" : 0.0071753752417862415,
+    "data and index MB" : 5.120045,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "faiss hnsw",
+    "setting" : "efSearch 40",
+    "recall@10 (ties)" : 0.9884999999999983,
+    "p50 ms" : 0.02791592851281166,
+    "p95 ms" : 0.03204168751835823,
+    "load or build s" : 0.5580254592932761,
+    "data and index MB" : 6.560442,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "faiss hnsw",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9992999999999999,
+    "p50 ms" : 0.06704218685626984,
+    "p95 ms" : 0.0738329254090786,
+    "load or build s" : 0.5580254592932761,
+    "data and index MB" : 6.560442,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "java array exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 0.364292,
+    "p95 ms" : 0.462458,
+    "load or build s" : 0.077073458,
+    "data and index MB" : 5.12,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "core library exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 0.335541,
+    "p95 ms" : 0.347791,
+    "load or build s" : 1.646721959,
+    "data and index MB" : 7.45446,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "core library hnsw",
+    "setting" : "efSearch 40",
+    "recall@10 (ties)" : 0.9862999999999984,
+    "p50 ms" : 0.049291,
+    "p95 ms" : 0.129459,
+    "load or build s" : 1.646721959,
+    "data and index MB" : 7.45446,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "core library hnsw",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9946999999999995,
+    "p50 ms" : 0.086083,
+    "p95 ms" : 0.10225,
+    "load or build s" : 1.646721959,
+    "data and index MB" : 7.45446,
+    "process MB" : "-"
+  }, {
+    "rows" : 10000,
+    "option" : "http service",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9946999999999995,
+    "p50 ms" : 1.005208,
+    "p95 ms" : 1.567042,
+    "load or build s" : 2.675860291,
+    "data and index MB" : 7.45446,
+    "process MB" : 468.328125
+  }, {
+    "rows" : 100000,
+    "option" : "numpy exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 2.170291729271412,
+    "p95 ms" : 3.89925017952919,
+    "load or build s" : 0.01864904211834073,
+    "data and index MB" : 51.6,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "faiss flat",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 1.2452909722924232,
+    "p95 ms" : 1.4872080646455288,
+    "load or build s" : 0.00380516704171896,
+    "data and index MB" : 51.200045,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "faiss hnsw",
+    "setting" : "efSearch 40",
+    "recall@10 (ties)" : 0.9603999999999971,
+    "p50 ms" : 0.07524993270635605,
+    "p95 ms" : 0.13241590932011604,
+    "load or build s" : 11.5673734578304,
+    "data and index MB" : 65.633274,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "faiss hnsw",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9939999999999993,
+    "p50 ms" : 0.1670410856604576,
+    "p95 ms" : 0.2250843681395054,
+    "load or build s" : 11.5673734578304,
+    "data and index MB" : 65.633274,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "java array exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 3.568875,
+    "p95 ms" : 4.306,
+    "load or build s" : 0.1138095,
+    "data and index MB" : 51.2,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "core library exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 3.743583,
+    "p95 ms" : 6.019417,
+    "load or build s" : 14.604734209,
+    "data and index MB" : 74.900952,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "core library hnsw",
+    "setting" : "efSearch 40",
+    "recall@10 (ties)" : 0.9800999999999981,
+    "p50 ms" : 0.247667,
+    "p95 ms" : 0.416042,
+    "load or build s" : 14.604734209,
+    "data and index MB" : 74.900952,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "core library hnsw",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9976999999999998,
+    "p50 ms" : 0.464292,
+    "p95 ms" : 0.756084,
+    "load or build s" : 14.604734209,
+    "data and index MB" : 74.900952,
+    "process MB" : "-"
+  }, {
+    "rows" : 100000,
+    "option" : "http service",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9976999999999998,
+    "p50 ms" : 1.755417,
+    "p95 ms" : 3.041958,
+    "load or build s" : 3.692868875,
+    "data and index MB" : 74.900952,
+    "process MB" : 502.234375
+  }, {
+    "rows" : 1000000,
+    "option" : "numpy exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 16.764458268880844,
+    "p95 ms" : 24.072791915386915,
+    "load or build s" : 1.0071292081847787,
+    "data and index MB" : 516.0,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "faiss flat",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 12.552666943520308,
+    "p95 ms" : 21.589625161141157,
+    "load or build s" : 0.5788968340493739,
+    "data and index MB" : 512.000045,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "faiss hnsw",
+    "setting" : "efSearch 40",
+    "recall@10 (ties)" : 0.9094999999999962,
+    "p50 ms" : 0.09591691195964813,
+    "p95 ms" : 0.16199983656406403,
+    "load or build s" : 274.7358054998331,
+    "data and index MB" : 656.258362,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "faiss hnsw",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9741999999999974,
+    "p50 ms" : 0.21570920944213867,
+    "p95 ms" : 0.3121253103017807,
+    "load or build s" : 274.7358054998331,
+    "data and index MB" : 656.258362,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "java array exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 37.054917,
+    "p95 ms" : 43.837667,
+    "load or build s" : 4.046418417,
+    "data and index MB" : 512.0,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "core library exact",
+    "setting" : "-",
+    "recall@10 (ties)" : 1.0,
+    "p50 ms" : 33.025084,
+    "p95 ms" : 43.338834,
+    "load or build s" : 382.102755125,
+    "data and index MB" : 753.73232,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "core library hnsw",
+    "setting" : "efSearch 40",
+    "recall@10 (ties)" : 0.9617999999999964,
+    "p50 ms" : 1.318875,
+    "p95 ms" : 1.734375,
+    "load or build s" : 382.102755125,
+    "data and index MB" : 753.73232,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "core library hnsw",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9911999999999986,
+    "p50 ms" : 2.546791,
+    "p95 ms" : 3.845084,
+    "load or build s" : 382.102755125,
+    "data and index MB" : 753.73232,
+    "process MB" : "-"
+  }, {
+    "rows" : 1000000,
+    "option" : "http service",
+    "setting" : "efSearch 100",
+    "recall@10 (ties)" : 0.9911999999999986,
+    "p50 ms" : 2.529958,
+    "p95 ms" : 3.585667,
+    "load or build s" : 3.684782,
+    "data and index MB" : 753.73232,
+    "process MB" : 1010.46875
+  } ],
+  "notes" : [ "All options search the same first N rows of the dataset, one query at a time on one thread (BLAS and OpenMP threads set to 1), in this one run.", "recall@k (ties): ann-benchmarks rule, against a double-precision brute force over the same rows.", "'load or build s': NumPy = norms of the rows; FAISS = add (and graph build); Java array = upsert; core library = write with flushes and background merges (graph builds included); HTTP service = start of the server JAR on the written collection until it is ready.", "'data and index MB': the vectors and the index in memory (NumPy, FAISS, Java array), or the collection files on disk (core library, HTTP service). 'process MB' = resident memory of the server process after the queries." ]
+}

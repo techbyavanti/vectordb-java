@@ -10,9 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - `IvfReport` (`benchmarks/reports/ivf-hnsw.md`): HNSW and IVF on the same data in one run, with recall, latency, index size, and build time.
 - **Product quantization** (ADR-0005 decision 8): `VectorStorage.PQ` stores one byte per sub-vector of 4 dimensions (`PqOptions`), written by the merge thread, and reranks with float32. Core library only.
 - `QuantizationReport` measures PQ beside float32 and int8 (`benchmarks/reports/pq-quantization.md`), with `--storages`, `--name`, and `--limit all`.
+- `NoDatabaseReport` (ADR-0013, `benchmarks/reports/no-vectordb.md`): NumPy, FAISS, the Java array, the core library, and the HTTP service on the same rows at 10,000 to 1,000,000 vectors, with `scripts/eval/index_libraries.py`. `scripts/requirements.txt` adds `faiss-cpu` 1.16.1.
 
 ### Changed
 
+- `LoadTestReport` and `NoDatabaseReport` share `BenchServer` to start the server JAR and call the API.
 - `MetadataIndexReport` runs each filter in its own pass of all queries, because the latency of a query depended on the kind of query before it (lesson L35). New options: `--strategies` (for example three runs of each), `--percents`, `--interleave`, and `--keep` (reuse the written collection).
 
 ### Fixed

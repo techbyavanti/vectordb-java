@@ -107,7 +107,7 @@ scripts/run.sh bench <Report> [args] [--docker]      # one report into benchmark
 | Report | Example arguments | Measures |
 |---|---|---|
 | `BaselineReport` | `--datasets sift-128-euclidean,glove-100-angular` | Exact search |
-| `QuantizationReport` | `--datasets sift-128-euclidean --limit 200000` | Int8 against float32 |
+| `QuantizationReport` | `--datasets sift-128-euclidean --limit 200000`; PQ on full sets: `--limit all --name pq-quantization` | Int8 and PQ against float32 |
 | `WriteThroughputReport` | `--records 20000 --dim 128` | Writes per durability mode |
 | `WriteStallReport` | `--datasets sift-128-euclidean` | Upsert waits with inline and background compaction |
 | `ColdReadReport` | `--datasets sift-128-euclidean` (macOS) | Search with an empty page cache |
@@ -117,6 +117,8 @@ scripts/run.sh bench <Report> [args] [--docker]      # one report into benchmark
 | `KeywordPruningReport` | `--datasets scifact,nfcorpus,fiqa` | Keyword search speed and quality, v0.3.0 query against the current one |
 | `HybridReport` | `--datasets scifact,nfcorpus,fiqa,hybrid-smoke` | Vector, keyword, and hybrid quality |
 | `ScanKernelReport` | `--rounds 200` | Scan loops (scalar and Vector API, float32 and int8), round-robin in one JVM |
+| `IvfReport` | `--datasets sift-128-euclidean,glove-100-angular,fiqa-768-bge-base-en-v1.5` | HNSW against IVF lists in one run |
+| `NoDatabaseReport` | `--dataset sift-128-euclidean --sizes 10000,100000,1000000 --server-jar vectordb-server/target/vectordb-server-<version>.jar` (needs `scripts/setup-python.sh` for NumPy and FAISS) | NumPy, FAISS, the Java array, the core library, and the HTTP service (local only) |
 | `LoadTestReport` | `--server-jar vectordb-server/target/vectordb-server-<version>.jar --dataset fiqa` | HTTP throughput and latency (local only) |
 
 Compare numbers only within one report run: other load on the machine changes latency (lesson L20). Stop other heavy programs first: on 2026-12-08, a browser and a virtual machine made one JMH run up to 2 times slower than the next. JMH benchmarks: `java -jar vectordb-bench/target/benchmarks.jar <Benchmark>`; for example, `SegmentScanBench -f 3` compares the scalar and Vector API scan loops (`benchmarks/reports/segment-scan.md`).

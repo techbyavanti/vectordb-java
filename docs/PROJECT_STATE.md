@@ -24,7 +24,7 @@ A vector database in Java 25 with three parts:
 | Latest release | [v0.6.0](https://github.com/techbyavanti/vectordb-java/releases/tag/v0.6.0) (2026-12-18), with the server JAR and the web UI build |
 | Development version | `0.7.0-SNAPSHOT` |
 | Done | Phases 0 to 6: evaluation, storage engine, HNSW and hybrid search, service, performance, web UI, record browsing, metadata index, browser test in CI |
-| In development | Phase 7: IVF lists as an option beside HNSW and product quantization as a storage option (done); a report of when a vector database is not needed (open) |
+| Done in development | Phase 7: the `AUTO` filter item, IVF lists beside HNSW, product quantization, and the report of when a vector database is not needed. Not released yet. |
 | Backlog | Learned embedding models, fewer dimensions, a larger `M` for GloVe-like data, post-filtering with a graph fallback, replication |
 
 ## Rules that must not change
